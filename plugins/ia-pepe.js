@@ -181,7 +181,7 @@ ${texto}
                     'Content-Type': 'application/json',
                     'x-goog-api-key': API_KEY
                 },
-                timeout: 60000
+                timeout: 12000
             }
         )
 
