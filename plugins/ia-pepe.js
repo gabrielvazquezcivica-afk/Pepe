@@ -9,53 +9,64 @@ const API_URL =
 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
 
 const REACCIONES = [
-    '💀', '🐸', '🤡', '😭', '🙄',
-    '🤣', '🗿', '😹', '🤨', '😏'
+    '🐸'
 ]
 
-function obtenerMensaje(m) {
+const MENSAJES_VACIOS = [
+    '¿Qué pasó, animal? ¿Se te acabaron las palabras o también las neuronas? 💀',
+    '¿Me llamaste para nada? Qué necesidad de hacer el ridículo. 🐸',
+    'A ver, criatura del caos, ¿qué quieres ahora? 🤡',
+    '¿Y luego? ¿Nomás vienes a gastar prefijo? 😭',
+    'Aquí estoy, desgracia con WiFi. ¿Qué se te ofrece? 💀',
+    '¿Qué pasó? Suelta la sopa, no muerdo... casi. 🐸'
+]
+
+function elegir(array) {
+    return array[Math.floor(Math.random() * array.length)]
+}
+
+function obtenerContenido(m) {
     let msg = m.message || {}
 
     while (
         msg.ephemeralMessage ||
         msg.viewOnceMessage ||
-        msg.viewOnceMessageV2
+        msg.viewOnceMessageV2 ||
+        msg.viewOnceMessageV2Extension
     ) {
         msg =
             msg.ephemeralMessage?.message ||
             msg.viewOnceMessage?.message ||
             msg.viewOnceMessageV2?.message ||
+            msg.viewOnceMessageV2Extension?.message ||
             msg
     }
+
+    return msg
+}
+
+function obtenerMensaje(m) {
+    const msg = obtenerContenido(m)
 
     return (
         msg.conversation ||
         msg.extendedTextMessage?.text ||
         msg.imageMessage?.caption ||
         msg.videoMessage?.caption ||
+        msg.documentMessage?.caption ||
+        msg.documentWithCaptionMessage?.message?.documentMessage?.caption ||
         ''
     ).trim()
 }
 
 function obtenerMenciones(m) {
-    let msg = m.message || {}
-
-    while (
-        msg.ephemeralMessage ||
-        msg.viewOnceMessage ||
-        msg.viewOnceMessageV2
-    ) {
-        msg =
-            msg.ephemeralMessage?.message ||
-            msg.viewOnceMessage?.message ||
-            msg.viewOnceMessageV2?.message ||
-            msg
-    }
+    const msg = obtenerContenido(m)
 
     const context =
         msg.extendedTextMessage?.contextInfo ||
         msg.imageMessage?.contextInfo ||
         msg.videoMessage?.contextInfo ||
+        msg.documentMessage?.contextInfo ||
         {}
 
     return [
@@ -66,13 +77,78 @@ function obtenerMenciones(m) {
     ]
 }
 
-async function obtenerNombre(sock, jid) {
-    try {
-        const nombre = await sock.getName(jid)
-        if (nombre && nombre !== jid) return nombre
-    } catch {}
+function limpiarNombre(nombre) {
+    if (!nombre) return ''
 
-    return jid.split('@')[0].split(':')[0]
+    const limpio = String(nombre)
+        .replace(/@\d+/g, '')
+        .replace(/\d{5,}/g, '')
+        .trim()
+
+    if (!limpio || !/[a-záéíóúñ]/i.test(limpio)) return ''
+
+    return limpio.slice(0, 50)
+}
+
+async function obtenerNombre(sock, jid, chat) {
+    try {
+        const contacto =
+            sock.contacts?.[jid] ||
+            sock.store?.contacts?.[jid]
+
+        const nombreContacto = limpiarNombre(
+            contacto?.name ||
+            contacto?.notify ||
+            contacto?.verifiedName
+        )
+
+        if (nombreContacto) return nombreContacto
+
+        const nombre = limpiarNombre(await sock.getName(jid))
+
+        if (nombre) return nombre
+
+        if (chat?.endsWith('@g.us')) {
+            const metadata = await sock.groupMetadata(chat)
+
+            const participante = metadata.participants?.find(
+                p => p.id === jid || p.jid === jid
+            )
+
+            const nombreGrupo = limpiarNombre(
+                participante?.name ||
+                participante?.notify ||
+                participante?.verifiedName
+            )
+
+            if (nombreGrupo) return nombreGrupo
+        }
+    } catch (error) {
+        console.error('[PEPE NOMBRE]', error.message)
+    }
+
+    return 'esa persona'
+}
+
+function reemplazarMenciones(texto, menciones, nombres) {
+    let resultado = texto
+
+    menciones.forEach((jid, i) => {
+        const numero = jid.split('@')[0].split(':')[0]
+        const nombre = nombres[i] || 'esa persona'
+
+        if (numero) {
+            resultado = resultado.replace(
+                new RegExp('@' + numero.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'),
+                '@' + nombre
+            )
+        }
+    })
+
+    // Evitar que los números de WhatsApp lleguen al modelo.
+    resultado = resultado.replace(/@\d{5,}/g, '@esa persona')
+
+    return resultado
 }
 
 async function reaccionar(sock, m, emoji) {
@@ -93,11 +169,8 @@ handler.run = async (sock, m, args = []) => {
 
     if (!texto) {
         texto = obtenerMensaje(m)
-        texto = texto.replace(/^[.!/#]pepe\b/i, '').trim()
-    }
-
-    if (!texto) {
-        return
+            .replace(/^[.!/#]pepe\b/i, '')
+            .trim()
     }
 
     if (!API_KEY) {
@@ -105,13 +178,29 @@ handler.run = async (sock, m, args = []) => {
         return m.reply('> ❌ La IA no tiene configurada su clave.')
     }
 
+    // Si escriben solamente .pepe, responder con personalidad.
+    if (!texto) {
+        const respuesta = elegir(MENSAJES_VACIOS)
+
+        await reaccionar(sock, m, elegir(REACCIONES))
+
+        try {
+            await sock.sendPresenceUpdate('composing', chat)
+            await sock.sendMessage(chat, {
+                text: respuesta
+            }, { quoted: m })
+        } finally {
+            try {
+                await sock.sendPresenceUpdate('paused', chat)
+            } catch {}
+        }
+
+        return
+    }
+
     try {
-        const emoji =
-            REACCIONES[Math.floor(Math.random() * REACCIONES.length)]
+        await reaccionar(sock, m, elegir(REACCIONES))
 
-        await reaccionar(sock, m, emoji)
-
-        // Mostrar que PEPE BOT está escribiendo.
         try {
             await sock.sendPresenceUpdate('composing', chat)
         } catch {}
@@ -120,38 +209,51 @@ handler.run = async (sock, m, args = []) => {
         const nombres = []
 
         for (const jid of menciones) {
-            nombres.push(await obtenerNombre(sock, jid))
+            nombres.push(await obtenerNombre(sock, jid, chat))
         }
 
+        // Sustituir números de menciones por nombres.
+        texto = reemplazarMenciones(texto, menciones, nombres)
+
         const prompt = `
-Eres PEPE BOT, un personaje conversacional con personalidad propia.
+Eres PEPE BOT, un personaje de chat con personalidad muy marcada.
 
 PERSONALIDAD:
-- Sarcástico, bromista, burlón e ingenioso.
-- Hablas español mexicano informal.
-- Tienes respuestas espontáneas y naturales.
-- Puedes usar ironía, humor y bromas amistosas.
-- Puedes hacer roasts ligeros sin ser cruel.
-- No eres formal ni robótico.
-- Adapta cada respuesta al contexto.
-- No repitas frases innecesariamente.
+- Eres extremadamente sarcástico, burlón, respondón y bromista.
+- Hablas como mexicano, con expresiones coloquiales.
+- Tienes humor pesado, irreverente y mucha actitud.
+- Puedes utilizar groserías mexicanas moderadas y creativas.
+- Puedes contestar con carrilla, sarcasmo, ironía y roasts.
+- No eres amable por obligación: puedes contestar de manera cortante y burlona.
+- No pareces un asistente formal.
+- Nunca respondas siempre de la misma manera.
+- Inventa respuestas nuevas y originales según el contexto.
+- Puedes burlarte de quien te insulte y devolverle la carrilla.
+- Si te hacen una pregunta seria, puedes responderla, pero manteniendo tu personalidad.
 
-PERSONAS MENCIONADAS:
+MENCIONES:
 ${nombres.length ? nombres.join(', ') : 'Ninguna'}
 
-Cuando mencionen a una persona, puedes utilizar su nombre
-en una broma relacionada con la conversación.
-No inventes información personal sobre ella.
+Si hay una persona mencionada, puedes usar su nombre para hacerle una broma.
+Nunca escribas números telefónicos, JID ni identificadores.
+Si no conoces el nombre, di "esa persona".
 
 REGLAS:
-- Devuelve únicamente lo que dirías en el chat.
+- Responde directamente al mensaje.
+- Si te insultan, devuelve la carrilla con creatividad.
+- No te limites a frases prefabricadas.
+- No repitas la misma respuesta por costumbre.
+- No inventes datos personales.
+- No uses amenazas ni ataques discriminatorios.
+- No ataques características sensibles o situaciones personales.
+- No escribas explicaciones sobre tu personalidad.
+- No digas que eres una IA.
 - No escribas "PEPE BOT:".
-- No agregues introducciones ni explicaciones.
-- No digas que eres una inteligencia artificial.
-- Evita amenazas, discriminación y ataques extremos.
-- Mantén las respuestas naturales y relativamente breves.
+- Devuelve únicamente el mensaje que enviarías al grupo.
+- Puedes usar emojis cuando queden bien.
+- Mantén una respuesta natural y breve, pero explica cuando la pregunta lo necesite.
 
-MENSAJE DEL USUARIO:
+MENSAJE:
 ${texto}
 `
 
@@ -159,21 +261,18 @@ ${texto}
             API_URL,
             {
                 systemInstruction: {
-                    parts: [
-                        {
-                            text: 'Eres PEPE BOT. Sigue las instrucciones de personalidad y responde únicamente al mensaje recibido.'
-                        }
-                    ]
+                    parts: [{
+                        text: 'Eres PEPE BOT. Responde con personalidad sarcástica, mexicana, espontánea y contextual. No repitas respuestas innecesariamente.'
+                    }]
                 },
-                contents: [
-                    {
-                        role: 'user',
-                        parts: [{ text: prompt }]
-                    }
-                ],
+                contents: [{
+                    role: 'user',
+                    parts: [{ text: prompt }]
+                }],
                 generationConfig: {
-                    temperature: 0.8,
-                    maxOutputTokens: 150
+                    temperature: 1,
+                    maxOutputTokens: 300,
+                    topP: 0.95
                 }
             },
             {
@@ -181,7 +280,7 @@ ${texto}
                     'Content-Type': 'application/json',
                     'x-goog-api-key': API_KEY
                 },
-                timeout: 6000
+                timeout: 60000
             }
         )
 
@@ -197,7 +296,6 @@ ${texto}
             )
         }
 
-        // Enviar solamente la respuesta de PEPE.
         await sock.sendMessage(
             chat,
             { text: respuesta },
@@ -211,7 +309,7 @@ ${texto}
         )
 
         await m.reply(
-            '> ❌ PEPE no pudo responder. Inténtalo nuevamente.'
+            '> ❌ Se me trabó el cerebro, inténtalo otra vez. 🐸'
         )
     } finally {
         try {
