@@ -172,8 +172,8 @@ ${texto}
                     }
                 ],
                 generationConfig: {
-                    temperature: 0.95,
-                    maxOutputTokens: 350
+                    temperature: 0.8,
+                    maxOutputTokens: 150
                 }
             },
             {
@@ -181,7 +181,7 @@ ${texto}
                     'Content-Type': 'application/json',
                     'x-goog-api-key': API_KEY
                 },
-                timeout: 12000
+                timeout: 6000
             }
         )
 
