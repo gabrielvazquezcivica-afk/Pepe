@@ -6,7 +6,7 @@ const handler = {}
 const API_KEY = process.env.GEMINI_API_KEY
 
 const API_URL =
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent'
+'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
 
 const REACCIONES = [
     '💀', '🐸', '🤡', '😭', '🙄',
