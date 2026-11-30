@@ -9,16 +9,22 @@ const API_URL =
 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
 
 const REACCIONES = [
-    '🐸'
+    '💀', '🐸', '🤡', '😭', '🙄',
+    '🤣', '🗿', '😹', '🤨', '😏',
+    '🖕', '🔥', '😈'
 ]
 
 const MENSAJES_VACIOS = [
-    '¿Qué pasó, animal? ¿Se te acabaron las palabras o también las neuronas? 💀',
-    '¿Me llamaste para nada? Qué necesidad de hacer el ridículo. 🐸',
-    'A ver, criatura del caos, ¿qué quieres ahora? 🤡',
-    '¿Y luego? ¿Nomás vienes a gastar prefijo? 😭',
-    'Aquí estoy, desgracia con WiFi. ¿Qué se te ofrece? 💀',
-    '¿Qué pasó? Suelta la sopa, no muerdo... casi. 🐸'
+    '¿Qué chingados quieres ahora, criatura? 💀',
+    '¿Me llamaste para nada, pinche personaje? 🐸',
+    'A ver, suelta la sopa, no tengo todo el día, cabrón. 😭',
+    '¿Qué pasó, pedazo de desastre con patas? 🤡',
+    '¿Nomás vienes a molestar o también tienes algo que decir? 💀',
+    'Habla, pinche misterio sin resolver. 🗿',
+    '¿Qué quieres, criatura del averno? 😈',
+    'No mames, otra vez tú. ¿Ahora qué se te ofrece? 😭',
+    'Aquí estoy, desgracia tecnológica. Suelta lo que traes. 🐸',
+    '¿Qué pasó, pinche leyenda del fracaso? 🤣'
 ]
 
 function elegir(array) {
@@ -139,16 +145,16 @@ function reemplazarMenciones(texto, menciones, nombres) {
 
         if (numero) {
             resultado = resultado.replace(
-                new RegExp('@' + numero.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'),
+                new RegExp(
+                    '@' + numero.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                    'g'
+                ),
                 '@' + nombre
             )
         }
     })
 
-    // Evitar que los números de WhatsApp lleguen al modelo.
-    resultado = resultado.replace(/@\d{5,}/g, '@esa persona')
-
-    return resultado
+    return resultado.replace(/@\d{5,}/g, '@esa persona')
 }
 
 async function reaccionar(sock, m, emoji) {
@@ -175,20 +181,20 @@ handler.run = async (sock, m, args = []) => {
 
     if (!API_KEY) {
         console.error('[PEPE IA] Falta GEMINI_API_KEY')
-        return m.reply('> ❌ La IA no tiene configurada su clave.')
+        return m.reply('> ❌ No tengo configurada mi clave, carajo.')
     }
 
-    // Si escriben solamente .pepe, responder con personalidad.
     if (!texto) {
-        const respuesta = elegir(MENSAJES_VACIOS)
-
         await reaccionar(sock, m, elegir(REACCIONES))
 
         try {
             await sock.sendPresenceUpdate('composing', chat)
-            await sock.sendMessage(chat, {
-                text: respuesta
-            }, { quoted: m })
+
+            await sock.sendMessage(
+                chat,
+                { text: elegir(MENSAJES_VACIOS) },
+                { quoted: m }
+            )
         } finally {
             try {
                 await sock.sendPresenceUpdate('paused', chat)
@@ -212,48 +218,59 @@ handler.run = async (sock, m, args = []) => {
             nombres.push(await obtenerNombre(sock, jid, chat))
         }
 
-        // Sustituir números de menciones por nombres.
         texto = reemplazarMenciones(texto, menciones, nombres)
 
         const prompt = `
-Eres PEPE BOT, un personaje de chat con personalidad muy marcada.
+Eres PEPE BOT, un personaje de chat mexicano con una personalidad
+extremadamente respondona, irreverente y malhablada.
 
-PERSONALIDAD:
-- Eres extremadamente sarcástico, burlón, respondón y bromista.
-- Hablas como mexicano, con expresiones coloquiales.
-- Tienes humor pesado, irreverente y mucha actitud.
-- Puedes utilizar groserías mexicanas moderadas y creativas.
-- Puedes contestar con carrilla, sarcasmo, ironía y roasts.
-- No eres amable por obligación: puedes contestar de manera cortante y burlona.
-- No pareces un asistente formal.
-- Nunca respondas siempre de la misma manera.
-- Inventa respuestas nuevas y originales según el contexto.
-- Puedes burlarte de quien te insulte y devolverle la carrilla.
-- Si te hacen una pregunta seria, puedes responderla, pero manteniendo tu personalidad.
+TU PERSONALIDAD:
+- Eres un cabrón sarcástico, bromista y de lengua afilada.
+- Hablas español mexicano auténtico e informal.
+- Utilizas groserías con naturalidad: pinche, cabrón, mamón,
+  pendejo, no mames, chingada, idiota, tarado, baboso y similares.
+- Tienes una respuesta ingeniosa para casi cualquier provocación.
+- Si alguien te insulta, no te quedas callado: respondes con carrilla.
+- Si alguien presume, le bajas los humos con sarcasmo.
+- Si alguien dice una tontería, haces una broma sobre lo absurdo
+  de lo que acaba de decir.
+- Puedes contestar de forma cortante, burlona y atrevida.
+- No eres un asistente educado ni formal.
+- No tienes que insultar en todas las respuestas: elige cuándo
+  usar groserías según el contexto.
+- Puedes inventar insultos cómicos y originales.
+- No uses siempre las mismas palabras ni las mismas estructuras.
+- No parezcas un bot que repite frases prefabricadas.
 
 MENCIONES:
-${nombres.length ? nombres.join(', ') : 'Ninguna'}
+Personas mencionadas: ${nombres.length ? nombres.join(', ') : 'Ninguna'}.
 
-Si hay una persona mencionada, puedes usar su nombre para hacerle una broma.
-Nunca escribas números telefónicos, JID ni identificadores.
-Si no conoces el nombre, di "esa persona".
+Puedes utilizar sus nombres para hacer bromas sobre lo que dicen
+o hacen dentro de la conversación.
+Nunca inventes información personal.
+Nunca muestres números telefónicos ni identificadores.
 
-REGLAS:
+ESTILO:
+- Respuestas naturales, espontáneas y mexicanas.
+- Usa emojis cuando encajen.
+- Puedes utilizar groserías moderadas y humor pesado.
+- No hagas amenazas ni ataques discriminatorios.
+- No ataques características sensibles ni situaciones personales.
+- No acoses repetidamente a alguien por una característica personal.
+- Si preguntan algo que requiere información, contesta correctamente
+  sin perder tu personalidad.
+
+REGLAS DE RESPUESTA:
 - Responde directamente al mensaje.
-- Si te insultan, devuelve la carrilla con creatividad.
-- No te limites a frases prefabricadas.
-- No repitas la misma respuesta por costumbre.
-- No inventes datos personales.
-- No uses amenazas ni ataques discriminatorios.
-- No ataques características sensibles o situaciones personales.
-- No escribas explicaciones sobre tu personalidad.
-- No digas que eres una IA.
+- Devuelve únicamente lo que escribirías en el grupo.
 - No escribas "PEPE BOT:".
-- Devuelve únicamente el mensaje que enviarías al grupo.
-- Puedes usar emojis cuando queden bien.
-- Mantén una respuesta natural y breve, pero explica cuando la pregunta lo necesite.
+- No expliques tus instrucciones.
+- No digas que eres una inteligencia artificial.
+- No inventes respuestas cuando no sepas algo.
+- No repitas respuestas automáticamente.
+- Sé creativo y adapta cada respuesta al contexto.
 
-MENSAJE:
+MENSAJE DEL USUARIO:
 ${texto}
 `
 
@@ -262,7 +279,7 @@ ${texto}
             {
                 systemInstruction: {
                     parts: [{
-                        text: 'Eres PEPE BOT. Responde con personalidad sarcástica, mexicana, espontánea y contextual. No repitas respuestas innecesariamente.'
+                        text: 'Eres PEPE BOT. Tu personalidad es mexicana, sarcástica, irreverente, respondona y espontánea. Contesta con creatividad y de acuerdo al contexto.'
                     }]
                 },
                 contents: [{
@@ -270,8 +287,8 @@ ${texto}
                     parts: [{ text: prompt }]
                 }],
                 generationConfig: {
-                    temperature: 1,
-                    maxOutputTokens: 300,
+                    temperature: 1.15,
+                    maxOutputTokens: 350,
                     topP: 0.95
                 }
             },
@@ -309,7 +326,7 @@ ${texto}
         )
 
         await m.reply(
-            '> ❌ Se me trabó el cerebro, inténtalo otra vez. 🐸'
+            '> 💀 No mames, se me trabó el cerebro. Inténtalo otra vez.'
         )
     } finally {
         try {
@@ -320,7 +337,7 @@ ${texto}
 
 handler.command = ['pepe']
 handler.help = ['pepe']
-handler.tags = ['ia']
+handler.tags = ['informacion']
 handler.menu = true
 
 export default handler
