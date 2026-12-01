@@ -939,11 +939,9 @@ async function processMessage(message, sock) {
 
 const socketsPreparados = new WeakSet()
 
-// Conectar socket
 async function attachSocket(sock) {
     activeSock = sock
 
-    // 📩 RECIBIR MENSAJES Y PROCESAR COMANDOS
     sock.ev.on('messages.upsert', ({ messages, type }) => {
         if (sock !== activeSock || type !== 'notify') return
 
@@ -960,13 +958,11 @@ async function attachSocket(sock) {
 
             processedMessages.add(id)
 
-            // Evitar que la memoria crezca indefinidamente
             if (processedMessages.size > 5000) {
                 const oldest = processedMessages.values().next().value
                 processedMessages.delete(oldest)
             }
 
-            // Cada mensaje se procesa independientemente
             processMessage(message, sock).catch(error => {
                 console.error(
                     chalk.red('❌ Error procesando comando:'),
@@ -976,26 +972,20 @@ async function attachSocket(sock) {
         }
     })
 
-    // 📡 ESTADO DE CONEXIÓN
     sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
         if (sock !== activeSock) return
 
-        // ✅ WHATSAPP CONECTADO
         if (connection === 'open') {
             console.log(chalk.greenBright(
                 '\n✅ PEPE BOT conectado a WhatsApp.\n'
             ))
 
-            // Evitar instalar dos veces los mismos listeners
             if (socketsPreparados.has(sock)) return
 
             socketsPreparados.add(sock)
 
             try {
-                // Instalar bienvenidas solamente cuando WhatsApp esté conectado
                 await instalarBienvenidas(sock)
-
-                // Revisar cierres después de conectar
                 await revisarCierres(sock)
 
                 console.log(chalk.green(
@@ -1012,7 +1002,6 @@ async function attachSocket(sock) {
             return
         }
 
-        // ❌ CONEXIÓN CERRADA
         if (connection !== 'close') return
 
         if (reconnecting) return
@@ -1023,7 +1012,6 @@ async function attachSocket(sock) {
             `\n⚠️ Conexión cerrada. Código: ${reason ?? 'desconocido'}`
         ))
 
-        // No reconectar sesiones rechazadas ni abrir menús repetidamente
         if (
             reason === 401 ||
             reason === 405 ||
@@ -1032,17 +1020,12 @@ async function attachSocket(sock) {
             activeSock = null
 
             console.log(chalk.red(
-                '\n🔐 La sesión necesita atención o una nueva vinculación.'
-            ))
-
-            console.log(chalk.yellow(
-                'Revisa WhatsApp y reinicia el servicio cuando estés listo para vincular nuevamente.'
+                '\n🔐 La sesión necesita una nueva vinculación.'
             ))
 
             return
         }
 
-        // 🔄 RECONEXIÓN AUTOMÁTICA
         reconnecting = true
         activeSock = null
 
@@ -1051,11 +1034,10 @@ async function attachSocket(sock) {
                 '🔄 Intentando recuperar la conexión...'
             ))
 
-            await sleep(reason === 515 ? 1500 : 3000)
+            await sleep(reason === 515 ? 1500 : 5000)
 
             const newSock = await connect()
 
-            // Registrar el nuevo socket
             await attachSocket(newSock)
 
             console.log(chalk.green(
@@ -1068,10 +1050,6 @@ async function attachSocket(sock) {
                 error?.message || error
             )
 
-            console.log(chalk.yellow(
-                '⚠️ No se pudo recuperar la conexión. Revisa la consola.'
-            ))
-
         } finally {
             reconnecting = false
         }
@@ -1079,10 +1057,8 @@ async function attachSocket(sock) {
 }
 
 
-
-
-
 // Iniciar bot
+
 async function start() {
     if (typeof config.PREFIX !== 'string' || !config.PREFIX) {
         throw new Error('Define PREFIX como texto en config.js')
@@ -1091,21 +1067,16 @@ async function start() {
     console.log(chalk.cyan('📂 Directorio actual:'), process.cwd())
     console.log(chalk.cyan('📂 Directorio del index:'), BASE_DIR)
 
-    // Cargar plugins
     await loadPlugins()
 
-    // Conectar WhatsApp
     const sock = await connect()
 
-    // Registrar listeners del socket
     await attachSocket(sock)
 
-    // Iniciar revisión periódica una sola vez
     iniciarRevisionCierres(() => activeSock)
 
     console.log(chalk.green('✅ PEPE BOT está listo.'))
 
-    // RESUMEN
     console.log(chalk.gray('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
     console.log(chalk.greenBright.bold('🐸 RESUMEN FINAL DE PEPE BOT'))
 
@@ -1138,7 +1109,9 @@ async function start() {
     console.log(chalk.gray('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n'))
 }
 
+
 // Manejo de errores
+
 start().catch(error => {
     console.error(
         chalk.red('❌ Error iniciando el bot:'),
