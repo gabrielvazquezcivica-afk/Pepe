@@ -1080,19 +1080,22 @@ async function start() {
     console.log(chalk.cyan('📂 Directorio actual:'), process.cwd())
     console.log(chalk.cyan('📂 Directorio del index:'), BASE_DIR)
 
-    await loadPlugins()
-
+    // Primero iniciar WhatsApp
     const sock = await connect()
 
+    // Registrar el socket
     await attachSocket(sock)
 
+    // Después cargar plugins
+    await loadPlugins()
+
+    // Iniciar revisiones
     iniciarRevisionCierres(() => activeSock)
 
-    console.log(chalk.green('✅ PEPE BOT está listo.'))
+    console.log(chalk.green('✅ PEPE BOT iniciado.'))
 
     console.log(chalk.gray('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
     console.log(chalk.greenBright.bold('🐸 RESUMEN FINAL DE PEPE BOT'))
-
     console.log(chalk.cyan('📂 Plugins: ') + PLUGINS_DIR)
     console.log(chalk.cyan('⚡ Comandos registrados: ') + plugins.size)
 
@@ -1121,15 +1124,3 @@ async function start() {
 
     console.log(chalk.gray('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n'))
 }
-
-
-// Manejo de errores
-
-start().catch(error => {
-    console.error(
-        chalk.red('❌ Error iniciando el bot:'),
-        error
-    )
-
-    process.exitCode = 1
-})
