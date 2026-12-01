@@ -994,9 +994,9 @@ async function attachSocket(sock) {
         if (sock !== activeSock) return
 
         if (connection === 'open') {
-            console.log(chalk.greenBright(
-                '\n✅ PEPE BOT conectado a WhatsApp.\n'
-            ))
+            console.log(chalk.yellow(
+    '⏳ PEPE BOT inició. Esperando conexión con WhatsApp...'
+))
 
             if (socketsPreparados.has(sock)) return
             socketsPreparados.add(sock)
