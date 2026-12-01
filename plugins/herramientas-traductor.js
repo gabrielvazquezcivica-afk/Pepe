@@ -81,7 +81,7 @@ handler.run = async (sock, m, args = []) => {
                 `🌎 *PEPE TRADUCTOR* 🐸\n\n` +
                 `📥 *Texto original:*\n${texto}\n\n` +
                 `📤 *Traducción (${idioma}):*\n${data.translated}\n\n` +
-                `💚 _Traducido con StellarWA._`,
+                `💚 _Traducido con Pepe Bot._`,
             quoted: m
         })
 
