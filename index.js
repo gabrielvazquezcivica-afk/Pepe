@@ -954,16 +954,7 @@ async function attachSocket(sock) {
         ))
 
         // Desconectar el socket anterior sin afectar al nuevo.
-        try {
-            socketAnterior.ev.removeAllListeners('messages.upsert')
-            socketAnterior.ev.removeAllListeners('connection.update')
-            socketAnterior.end(undefined)
-        } catch (error) {
-            console.error(
-                chalk.red('Error cerrando socket anterior:'),
-                error?.message || error
-            )
-        }
+     
     }
 
     if (socketsEscuchando.has(sock)) return
