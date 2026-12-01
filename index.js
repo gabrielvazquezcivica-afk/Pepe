@@ -936,10 +936,10 @@ async function processMessage(message, sock) {
 
 // Conectar socket
 
+
 async function attachSocket(sock) {
     activeSock = sock
 
-    // Instalar bienvenidas en cada socket nuevo.
     instalarBienvenidas(sock)
 
     await revisarCierres(sock)
@@ -986,34 +986,51 @@ async function attachSocket(sock) {
             )
         )
 
-        if (
-            reason === 401 ||
-            reason === DisconnectReason.loggedOut
-        ) {
-            console.log(chalk.red(
-                '❌ La sesión se cerró. Revisa la vinculación de WhatsApp.'
-            ))
-            return
-        }
-
         reconnecting = true
+        activeSock = null
 
         try {
-            await sleep(reason === 515 ? 1500 : 3000)
+            const requiereVinculacion =
+                reason === 401 ||
+                reason === 405 ||
+                reason === DisconnectReason.loggedOut
 
-            if (sock !== activeSock) return
+            if (requiereVinculacion) {
+                console.log(chalk.red(
+                    '\n🔐 La sesión necesita volver a vincularse.'
+                ))
 
-            console.log(chalk.cyan('🔄 Reconectando...'))
+                console.log(chalk.cyan(
+                    '🐸 Mostrando opciones de conexión PEPE BOT...\n'
+                ))
+            } else {
+                console.log(chalk.cyan(
+                    '🔄 Intentando recuperar la conexión...'
+                ))
 
-            const newSock = await connect()
+                await sleep(reason === 515 ? 1500 : 3000)
+            }
+
+            const newSock = await connect({
+                forcePairingMenu: requiereVinculacion
+            })
+
             await attachSocket(newSock)
 
-            console.log(chalk.green('✅ Nueva conexión registrada.'))
+            console.log(chalk.green(
+                '✅ Nueva conexión registrada.'
+            ))
+
         } catch (error) {
             console.error(
                 chalk.red('❌ Error al reconectar:'),
                 error?.message || error
             )
+
+            console.log(chalk.yellow(
+                '⚠️ No se pudo recuperar la conexión. Reinicia el servicio para volver a intentarlo.'
+            ))
+
         } finally {
             reconnecting = false
         }
