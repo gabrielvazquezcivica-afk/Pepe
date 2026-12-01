@@ -936,14 +936,14 @@ async function processMessage(message, sock) {
 
 
 // Conectar socket
+
+const socketsPreparados = new WeakSet()
+
+// Conectar socket
 async function attachSocket(sock) {
     activeSock = sock
 
-    instalarBienvenidas(sock)
-
-    await revisarCierres(sock)
-    iniciarRevisionCierres(() => activeSock)
-
+    // 📩 RECIBIR MENSAJES Y PROCESAR COMANDOS
     sock.ev.on('messages.upsert', ({ messages, type }) => {
         if (sock !== activeSock || type !== 'notify') return
 
@@ -951,6 +951,7 @@ async function attachSocket(sock) {
             if (!message?.key?.id || message.key.fromMe) continue
 
             const chat = message.key.remoteJid
+
             if (!chat || chat === 'status@broadcast') continue
 
             const id = `${chat}:${message.key.id}`
@@ -959,11 +960,13 @@ async function attachSocket(sock) {
 
             processedMessages.add(id)
 
+            // Evitar que la memoria crezca indefinidamente
             if (processedMessages.size > 5000) {
                 const oldest = processedMessages.values().next().value
                 processedMessages.delete(oldest)
             }
 
+            // Cada mensaje se procesa independientemente
             processMessage(message, sock).catch(error => {
                 console.error(
                     chalk.red('❌ Error procesando comando:'),
@@ -973,26 +976,54 @@ async function attachSocket(sock) {
         }
     })
 
+    // 📡 ESTADO DE CONEXIÓN
     sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
-        if (sock !== activeSock || connection !== 'close') return
+        if (sock !== activeSock) return
+
+        // ✅ WHATSAPP CONECTADO
+        if (connection === 'open') {
+            console.log(chalk.greenBright(
+                '\n✅ PEPE BOT conectado a WhatsApp.\n'
+            ))
+
+            // Evitar instalar dos veces los mismos listeners
+            if (socketsPreparados.has(sock)) return
+
+            socketsPreparados.add(sock)
+
+            try {
+                // Instalar bienvenidas solamente cuando WhatsApp esté conectado
+                await instalarBienvenidas(sock)
+
+                // Revisar cierres después de conectar
+                await revisarCierres(sock)
+
+                console.log(chalk.green(
+                    '✅ Sistema de bienvenidas y cierres preparado.'
+                ))
+
+            } catch (error) {
+                console.error(
+                    chalk.red('❌ Error preparando sistemas auxiliares:'),
+                    error?.message || error
+                )
+            }
+
+            return
+        }
+
+        // ❌ CONEXIÓN CERRADA
+        if (connection !== 'close') return
+
         if (reconnecting) return
 
         const reason = lastDisconnect?.error?.output?.statusCode
 
         console.log(chalk.yellow(
-            `⚠️ Conexión cerrada. Código: ${reason ?? 'desconocido'}`
+            `\n⚠️ Conexión cerrada. Código: ${reason ?? 'desconocido'}`
         ))
 
-        // No reiniciar el menú si todavía se está vinculando.
-        if (sock.__pairingInProgress) {
-            console.log(chalk.yellow(
-                '⏳ La vinculación no terminó. No se iniciará otra conexión automáticamente.'
-            ))
-            activeSock = null
-            return
-        }
-
-        // Una sesión cerrada definitivamente necesita intervención.
+        // No reconectar sesiones rechazadas ni abrir menús repetidamente
         if (
             reason === 401 ||
             reason === 405 ||
@@ -1001,16 +1032,17 @@ async function attachSocket(sock) {
             activeSock = null
 
             console.log(chalk.red(
-                '🔐 La sesión necesita volver a vincularse.'
+                '\n🔐 La sesión necesita atención o una nueva vinculación.'
             ))
 
             console.log(chalk.yellow(
-                'Revisa la sesión y reinicia el servicio para iniciar una nueva vinculación.'
+                'Revisa WhatsApp y reinicia el servicio cuando estés listo para vincular nuevamente.'
             ))
 
             return
         }
 
+        // 🔄 RECONEXIÓN AUTOMÁTICA
         reconnecting = true
         activeSock = null
 
@@ -1023,6 +1055,7 @@ async function attachSocket(sock) {
 
             const newSock = await connect()
 
+            // Registrar el nuevo socket
             await attachSocket(newSock)
 
             console.log(chalk.green(
@@ -1036,7 +1069,7 @@ async function attachSocket(sock) {
             )
 
             console.log(chalk.yellow(
-                '⚠️ No se pudo recuperar la conexión. Reinicia el servicio para intentarlo nuevamente.'
+                '⚠️ No se pudo recuperar la conexión. Revisa la consola.'
             ))
 
         } finally {
@@ -1047,9 +1080,9 @@ async function attachSocket(sock) {
 
 
 
+
+
 // Iniciar bot
-
-
 async function start() {
     if (typeof config.PREFIX !== 'string' || !config.PREFIX) {
         throw new Error('Define PREFIX como texto en config.js')
@@ -1058,15 +1091,24 @@ async function start() {
     console.log(chalk.cyan('📂 Directorio actual:'), process.cwd())
     console.log(chalk.cyan('📂 Directorio del index:'), BASE_DIR)
 
+    // Cargar plugins
     await loadPlugins()
 
+    // Conectar WhatsApp
     const sock = await connect()
+
+    // Registrar listeners del socket
     await attachSocket(sock)
+
+    // Iniciar revisión periódica una sola vez
+    iniciarRevisionCierres(() => activeSock)
 
     console.log(chalk.green('✅ PEPE BOT está listo.'))
 
+    // RESUMEN
     console.log(chalk.gray('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'))
     console.log(chalk.greenBright.bold('🐸 RESUMEN FINAL DE PEPE BOT'))
+
     console.log(chalk.cyan('📂 Plugins: ') + PLUGINS_DIR)
     console.log(chalk.cyan('⚡ Comandos registrados: ') + plugins.size)
 
@@ -1096,7 +1138,12 @@ async function start() {
     console.log(chalk.gray('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n'))
 }
 
+// Manejo de errores
 start().catch(error => {
-    console.error(chalk.red('❌ Error iniciando el bot:'), error)
+    console.error(
+        chalk.red('❌ Error iniciando el bot:'),
+        error
+    )
+
     process.exitCode = 1
 })
