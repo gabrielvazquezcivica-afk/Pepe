@@ -993,9 +993,8 @@ async function attachSocket(sock) {
     sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
         if (sock !== activeSock) return
 
-        if (connection === 'open') {
-            console.log(chalk.yellow(
-    '⏳ PEPE BOT inició. Esperando conexión con WhatsApp...'
+        console.log(chalk.greenBright(
+    '\n✅ PEPE BOT conectado a WhatsApp.\n'
 ))
 
             if (socketsPreparados.has(sock)) return
@@ -1124,3 +1123,12 @@ async function start() {
 
     console.log(chalk.gray('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n'))
 }
+
+start().catch(error => {
+    console.error(
+        chalk.red('❌ Error iniciando PEPE BOT:'),
+        error
+    )
+
+    process.exitCode = 1
+})
