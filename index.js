@@ -938,12 +938,36 @@ async function processMessage(message, sock) {
 // Conectar socket
 
 
-const socketsPreparados = new WeakSet()
 
-let vinculacionInicial = true
+const socketsPreparados = new WeakSet()
+const socketsEscuchando = new WeakSet()
 
 async function attachSocket(sock) {
+    // Si existe un socket anterior, deja de ser el activo.
+    const socketAnterior = activeSock
+
     activeSock = sock
+
+    if (socketAnterior && socketAnterior !== sock) {
+        console.log(chalk.yellow(
+            '♻️ Socket anterior reemplazado. El nuevo socket queda activo.'
+        ))
+
+        // Desconectar el socket anterior sin afectar al nuevo.
+        try {
+            socketAnterior.ev.removeAllListeners('messages.upsert')
+            socketAnterior.ev.removeAllListeners('connection.update')
+            socketAnterior.end(undefined)
+        } catch (error) {
+            console.error(
+                chalk.red('Error cerrando socket anterior:'),
+                error?.message || error
+            )
+        }
+    }
+
+    if (socketsEscuchando.has(sock)) return
+    socketsEscuchando.add(sock)
 
     sock.ev.on('messages.upsert', ({ messages, type }) => {
         if (sock !== activeSock || type !== 'notify') return
@@ -979,14 +1003,11 @@ async function attachSocket(sock) {
         if (sock !== activeSock) return
 
         if (connection === 'open') {
-            vinculacionInicial = false
-
             console.log(chalk.greenBright(
                 '\n✅ PEPE BOT conectado a WhatsApp.\n'
             ))
 
             if (socketsPreparados.has(sock)) return
-
             socketsPreparados.add(sock)
 
             try {
@@ -994,7 +1015,7 @@ async function attachSocket(sock) {
                 await revisarCierres(sock)
 
                 console.log(chalk.green(
-                    '✅ Sistema de bienvenidas y cierres preparado.'
+                    '✅ Sistemas auxiliares preparados.'
                 ))
             } catch (error) {
                 console.error(
@@ -1007,24 +1028,13 @@ async function attachSocket(sock) {
         }
 
         if (connection !== 'close') return
-
-        if (reconnecting) return
+        if (sock !== activeSock || reconnecting) return
 
         const reason = lastDisconnect?.error?.output?.statusCode
 
         console.log(chalk.yellow(
             `\n⚠️ Conexión cerrada. Código: ${reason ?? 'desconocido'}`
         ))
-
-        // No reconectar durante la vinculación inicial
-        if (vinculacionInicial) {
-            console.log(chalk.yellow(
-                '⚠️ Se detiene la reconexión automática durante la vinculación inicial.'
-            ))
-
-            activeSock = null
-            return
-        }
 
         if (
             reason === 401 ||
@@ -1045,7 +1055,7 @@ async function attachSocket(sock) {
 
         try {
             console.log(chalk.cyan(
-                '🔄 Intentando recuperar la conexión...'
+                '🔄 Creando un nuevo socket...'
             ))
 
             await sleep(reason === 515 ? 1500 : 3000)
@@ -1055,11 +1065,11 @@ async function attachSocket(sock) {
             await attachSocket(newSock)
 
             console.log(chalk.green(
-                '✅ Nueva conexión registrada.'
+                '✅ Nuevo socket registrado para procesar comandos.'
             ))
         } catch (error) {
             console.error(
-                chalk.red('❌ Error al reconectar:'),
+                chalk.red('❌ Error al crear nuevo socket:'),
                 error?.message || error
             )
         } finally {
