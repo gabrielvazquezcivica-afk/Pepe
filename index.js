@@ -934,9 +934,8 @@ async function processMessage(message, sock) {
 }
 
 
+
 // Conectar socket
-
-
 async function attachSocket(sock) {
     activeSock = sock
 
@@ -980,40 +979,49 @@ async function attachSocket(sock) {
 
         const reason = lastDisconnect?.error?.output?.statusCode
 
-        console.log(
-            chalk.yellow(
-                `⚠️ Conexión cerrada. Código: ${reason ?? 'desconocido'}`
-            )
-        )
+        console.log(chalk.yellow(
+            `⚠️ Conexión cerrada. Código: ${reason ?? 'desconocido'}`
+        ))
+
+        // No reiniciar el menú si todavía se está vinculando.
+        if (sock.__pairingInProgress) {
+            console.log(chalk.yellow(
+                '⏳ La vinculación no terminó. No se iniciará otra conexión automáticamente.'
+            ))
+            activeSock = null
+            return
+        }
+
+        // Una sesión cerrada definitivamente necesita intervención.
+        if (
+            reason === 401 ||
+            reason === 405 ||
+            reason === DisconnectReason.loggedOut
+        ) {
+            activeSock = null
+
+            console.log(chalk.red(
+                '🔐 La sesión necesita volver a vincularse.'
+            ))
+
+            console.log(chalk.yellow(
+                'Revisa la sesión y reinicia el servicio para iniciar una nueva vinculación.'
+            ))
+
+            return
+        }
 
         reconnecting = true
         activeSock = null
 
         try {
-            const requiereVinculacion =
-                reason === 401 ||
-                reason === 405 ||
-                reason === DisconnectReason.loggedOut
+            console.log(chalk.cyan(
+                '🔄 Intentando recuperar la conexión...'
+            ))
 
-            if (requiereVinculacion) {
-                console.log(chalk.red(
-                    '\n🔐 La sesión necesita volver a vincularse.'
-                ))
+            await sleep(reason === 515 ? 1500 : 3000)
 
-                console.log(chalk.cyan(
-                    '🐸 Mostrando opciones de conexión PEPE BOT...\n'
-                ))
-            } else {
-                console.log(chalk.cyan(
-                    '🔄 Intentando recuperar la conexión...'
-                ))
-
-                await sleep(reason === 515 ? 1500 : 3000)
-            }
-
-            const newSock = await connect({
-                forcePairingMenu: requiereVinculacion
-            })
+            const newSock = await connect()
 
             await attachSocket(newSock)
 
@@ -1028,7 +1036,7 @@ async function attachSocket(sock) {
             )
 
             console.log(chalk.yellow(
-                '⚠️ No se pudo recuperar la conexión. Reinicia el servicio para volver a intentarlo.'
+                '⚠️ No se pudo recuperar la conexión. Reinicia el servicio para intentarlo nuevamente.'
             ))
 
         } finally {
@@ -1038,7 +1046,9 @@ async function attachSocket(sock) {
 }
 
 
+
 // Iniciar bot
+
 
 async function start() {
     if (typeof config.PREFIX !== 'string' || !config.PREFIX) {
