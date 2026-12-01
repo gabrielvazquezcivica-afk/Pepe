@@ -9,7 +9,7 @@
     "dev": "node --watch index.js"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "latest",
+    "@whiskeysockets/baileys": "6.7.23"
     "axios": "^1.7.9",
     "chalk": "^5.4.1",
     "jimp": "^1.6.0",
