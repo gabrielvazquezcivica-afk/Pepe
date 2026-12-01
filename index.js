@@ -1067,7 +1067,7 @@ sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
         reconnecting = false
     }
 })
-
+}
 
 
 // Iniciar bot
