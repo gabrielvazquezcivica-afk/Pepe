@@ -937,7 +937,10 @@ async function processMessage(message, sock) {
 
 // Conectar socket
 
+
 const socketsPreparados = new WeakSet()
+
+let vinculacionInicial = true
 
 async function attachSocket(sock) {
     activeSock = sock
@@ -976,6 +979,8 @@ async function attachSocket(sock) {
         if (sock !== activeSock) return
 
         if (connection === 'open') {
+            vinculacionInicial = false
+
             console.log(chalk.greenBright(
                 '\n✅ PEPE BOT conectado a WhatsApp.\n'
             ))
@@ -991,7 +996,6 @@ async function attachSocket(sock) {
                 console.log(chalk.green(
                     '✅ Sistema de bienvenidas y cierres preparado.'
                 ))
-
             } catch (error) {
                 console.error(
                     chalk.red('❌ Error preparando sistemas auxiliares:'),
@@ -1011,6 +1015,16 @@ async function attachSocket(sock) {
         console.log(chalk.yellow(
             `\n⚠️ Conexión cerrada. Código: ${reason ?? 'desconocido'}`
         ))
+
+        // No reconectar durante la vinculación inicial
+        if (vinculacionInicial) {
+            console.log(chalk.yellow(
+                '⚠️ Se detiene la reconexión automática durante la vinculación inicial.'
+            ))
+
+            activeSock = null
+            return
+        }
 
         if (
             reason === 401 ||
@@ -1034,7 +1048,7 @@ async function attachSocket(sock) {
                 '🔄 Intentando recuperar la conexión...'
             ))
 
-            await sleep(reason === 515 ? 1500 : 5000)
+            await sleep(reason === 515 ? 1500 : 3000)
 
             const newSock = await connect()
 
@@ -1043,13 +1057,11 @@ async function attachSocket(sock) {
             console.log(chalk.green(
                 '✅ Nueva conexión registrada.'
             ))
-
         } catch (error) {
             console.error(
                 chalk.red('❌ Error al reconectar:'),
                 error?.message || error
             )
-
         } finally {
             reconnecting = false
         }
