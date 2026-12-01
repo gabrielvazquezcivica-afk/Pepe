@@ -990,83 +990,84 @@ async function attachSocket(sock) {
         }
     })
 
-    sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
-        if (sock !== activeSock) return
+    
+sock.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
+    if (sock !== activeSock) return
 
+    if (connection === 'open') {
         console.log(chalk.greenBright(
-    '\n✅ PEPE BOT conectado a WhatsApp.\n'
-))
-
-            if (socketsPreparados.has(sock)) return
-            socketsPreparados.add(sock)
-
-            try {
-                await instalarBienvenidas(sock)
-                await revisarCierres(sock)
-
-                console.log(chalk.green(
-                    '✅ Sistemas auxiliares preparados.'
-                ))
-            } catch (error) {
-                console.error(
-                    chalk.red('❌ Error preparando sistemas auxiliares:'),
-                    error?.message || error
-                )
-            }
-
-            return
-        }
-
-        if (connection !== 'close') return
-        if (sock !== activeSock || reconnecting) return
-
-        const reason = lastDisconnect?.error?.output?.statusCode
-
-        console.log(chalk.yellow(
-            `\n⚠️ Conexión cerrada. Código: ${reason ?? 'desconocido'}`
+            '\n✅ PEPE BOT conectado a WhatsApp.\n'
         ))
 
-        if (
-            reason === 401 ||
-            reason === 405 ||
-            reason === DisconnectReason.loggedOut
-        ) {
-            activeSock = null
-
-            console.log(chalk.red(
-                '\n🔐 La sesión necesita una nueva vinculación.'
-            ))
-
-            return
-        }
-
-        reconnecting = true
-        activeSock = null
+        if (socketsPreparados.has(sock)) return
+        socketsPreparados.add(sock)
 
         try {
-            console.log(chalk.cyan(
-                '🔄 Creando un nuevo socket...'
-            ))
-
-            await sleep(reason === 515 ? 1500 : 3000)
-
-            const newSock = await connect()
-
-            await attachSocket(newSock)
+            await instalarBienvenidas(sock)
+            await revisarCierres(sock)
 
             console.log(chalk.green(
-                '✅ Nuevo socket registrado para procesar comandos.'
+                '✅ Sistemas auxiliares preparados.'
             ))
         } catch (error) {
             console.error(
-                chalk.red('❌ Error al crear nuevo socket:'),
+                chalk.red('❌ Error preparando sistemas auxiliares:'),
                 error?.message || error
             )
-        } finally {
-            reconnecting = false
         }
-    })
-}
+
+        return
+    }
+
+    if (connection !== 'close') return
+    if (sock !== activeSock || reconnecting) return
+
+    const reason = lastDisconnect?.error?.output?.statusCode
+
+    console.log(chalk.yellow(
+        `\n⚠️ Conexión cerrada. Código: ${reason ?? 'desconocido'}`
+    ))
+
+    if (
+        reason === 401 ||
+        reason === 405 ||
+        reason === DisconnectReason.loggedOut
+    ) {
+        activeSock = null
+
+        console.log(chalk.red(
+            '\n🔐 La sesión necesita una nueva vinculación.'
+        ))
+
+        return
+    }
+
+    reconnecting = true
+    activeSock = null
+
+    try {
+        console.log(chalk.cyan(
+            '🔄 Creando un nuevo socket...'
+        ))
+
+        await sleep(reason === 515 ? 1500 : 3000)
+
+        const newSock = await connect()
+        await attachSocket(newSock)
+
+        console.log(chalk.green(
+            '✅ Nuevo socket registrado para procesar comandos.'
+        ))
+    } catch (error) {
+        console.error(
+            chalk.red('❌ Error al crear nuevo socket:'),
+            error?.message || error
+        )
+    } finally {
+        reconnecting = false
+    }
+})
+
 
 
 // Iniciar bot
