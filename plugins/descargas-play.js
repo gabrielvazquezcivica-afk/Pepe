@@ -6,11 +6,11 @@ import ytSearch from 'yt-search'
 const FAA_API = 'https://api-faa.my.id/faa/ytplay'
 
 // API secundaria: StellarWA
-const STELLAR_API = 'https://api.stellarwa.xyz'
+const STELLAR_URL = 'https://api.stellarwa.xyz'
 const STELLAR_KEY = 'NekoWare@Stellar'
 
-// Descargar audio
-async function descargarAudio(url) {
+// Descargar archivo
+async function getBuffer(url) {
     const response = await axios.get(url, {
         responseType: 'arraybuffer',
         timeout: 120000,
@@ -20,8 +20,8 @@ async function descargarAudio(url) {
     return Buffer.from(response.data)
 }
 
-// Buscar y descargar con Faa
-async function usarFaa(texto) {
+// Descargar mediante Faa
+async function descargarFaa(texto) {
     const response = await axios.get(FAA_API, {
         params: { query: texto },
         timeout: 30000
@@ -30,41 +30,42 @@ async function usarFaa(texto) {
     const data = response.data?.result
 
     if (!response.data?.status || !data?.mp3) {
-        throw new Error('Faa no devolvió el MP3')
+        throw new Error('Faa no devolvió el audio')
     }
 
     return {
-        audio: await descargarAudio(data.mp3),
-        title: data.title || texto
+        audio: await getBuffer(data.mp3),
+        title: data.title || texto,
+        thumbnail: data.thumbnail,
+        author: data.author || 'Desconocido',
+        duration: data.duration_timestamp || ''
     }
 }
 
-// Buscar y descargar con StellarWA
-async function usarStellar(texto) {
+// Descargar mediante StellarWA
+async function descargarStellar(texto) {
     const resultado = await ytSearch(texto)
     const video = resultado.videos?.[0]
 
     if (!video?.url) {
-        throw new Error('No se encontró la canción')
+        throw new Error('No se encontró el video en YouTube')
     }
 
-    const response = await axios.get(`${STELLAR_API}/dl/ytmp3`, {
-        params: {
-            url: video.url,
-            key: STELLAR_KEY
-        },
-        timeout: 60000
-    })
+    const dlEndpoint = `${STELLAR_URL}/dl/ytmp3?url=${encodeURIComponent(video.url)}&key=${encodeURIComponent(STELLAR_KEY)}`
 
-    const descarga = response.data?.data?.dl
+    const response = await fetch(dlEndpoint)
+    const resDl = await response.json()
 
-    if (!response.data?.status || !descarga) {
-        throw new Error('StellarWA no devolvió el MP3')
+    if (!response.ok || !resDl?.status || !resDl?.data?.dl) {
+        throw new Error(`StellarWA respondió HTTP ${response.status}: ${JSON.stringify(resDl)}`)
     }
 
     return {
-        audio: await descargarAudio(descarga),
-        title: video.title || texto
+        audio: await getBuffer(resDl.data.dl),
+        title: video.title || texto,
+        thumbnail: video.thumbnail,
+        author: video.author?.name || 'Desconocido',
+        duration: video.timestamp || ''
     }
 }
 
@@ -77,13 +78,19 @@ handler.run = async (sock, m, args = []) => {
         return m.reply('🐸 Escribe el nombre de una canción.\n\nEjemplo: .play Mon Laferte')
     }
 
-    await m.reply('🐸💚 Buscando tu canción...')
+    await sock.sendMessage(m.chat, {
+    react: {
+        text: '🔎',
+        key: m.key
+    }
+})
 
     let resultado
 
     // Primer intento: Faa
     try {
-        resultado = await usarFaa(texto)
+        resultado = await descargarFaa(texto)
+        console.log('[PLAY] Descarga realizada con Faa')
     } catch (error) {
         console.error('[PLAY] Error Faa:', error.message)
     }
@@ -91,7 +98,8 @@ handler.run = async (sock, m, args = []) => {
     // Segundo intento: StellarWA
     if (!resultado) {
         try {
-            resultado = await usarStellar(texto)
+            resultado = await descargarStellar(texto)
+            console.log('[PLAY] Descarga realizada con StellarWA')
         } catch (error) {
             console.error('[PLAY] Error StellarWA:', error.message)
         }
@@ -99,7 +107,19 @@ handler.run = async (sock, m, args = []) => {
 
     // Si ambas APIs fallan
     if (!resultado) {
-        return m.reply('❌ No se pudo descargar la canción. Intenta nuevamente.')
+        return m.reply('❌ No se pudo descargar la canción. Ambas APIs fallaron.')
+    }
+
+    // Enviar información de la canción
+    if (resultado.thumbnail) {
+        try {
+            await sock.sendMessage(m.chat, {
+                image: { url: resultado.thumbnail },
+                caption: `🐸 *PEPE PLAY*\n\n🎵 *Título:* ${resultado.title}\n👤 *Autor:* ${resultado.author}\n⏱️ *Duración:* ${resultado.duration}\n\n💚 Enviando audio...`
+            }, { quoted: m })
+        } catch (error) {
+            console.error('[PLAY] Error enviando imagen:', error.message)
+        }
     }
 
     // Enviar audio
@@ -109,12 +129,10 @@ handler.run = async (sock, m, args = []) => {
             mimetype: 'audio/mpeg',
             fileName: `${resultado.title}.mp3`,
             ptt: false
-        }, {
-            quoted: m
-        })
+        }, { quoted: m })
     } catch (error) {
         console.error('[PLAY] Error enviando audio:', error)
-        return m.reply('❌ No se pudo enviar el audio.')
+        return m.reply('❌ Se encontró la canción, pero no se pudo enviar.')
     }
 }
 
