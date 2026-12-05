@@ -8,13 +8,8 @@ const DB_FILE = path.join(DB_DIR, 'ventas-textos.json')
 const handler = {}
 
 function leerDB() {
-    if (!fs.existsSync(DB_DIR)) {
-        fs.mkdirSync(DB_DIR, { recursive: true })
-    }
-
-    if (!fs.existsSync(DB_FILE)) {
-        fs.writeFileSync(DB_FILE, '{}')
-    }
+    if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true })
+    if (!fs.existsSync(DB_FILE)) fs.writeFileSync(DB_FILE, '{}')
 
     try {
         return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
@@ -33,14 +28,48 @@ function obtenerGrupo(db, chat) {
             principal: null,
             vendedores: [],
             textos: {
-                ventas: '',
-                diamantes: '',
-                plataformas: ''
+                ventas: { texto: '', imagenes: [] },
+                diamantes: { texto: '', imagenes: [] },
+                plataformas: { texto: '', imagenes: [] }
             }
         }
     }
 
+    // Compatibilidad con la estructura anterior
+    for (const tipo of ['ventas', 'diamantes', 'plataformas']) {
+        const actual = db[chat].textos[tipo]
+
+        if (typeof actual === 'string') {
+            db[chat].textos[tipo] = {
+                texto: actual,
+                imagenes: []
+            }
+        }
+
+        if (!db[chat].textos[tipo]) {
+            db[chat].textos[tipo] = {
+                texto: '',
+                imagenes: []
+            }
+        }
+
+        if (!Array.isArray(db[chat].textos[tipo].imagenes)) {
+            db[chat].textos[tipo].imagenes = []
+        }
+    }
+
     return db[chat]
+}
+
+async function reaccion(sock, m, emoji) {
+    try {
+        await sock.sendMessage(m.chat || m.key.remoteJid, {
+            react: {
+                text: emoji,
+                key: m.key
+            }
+        })
+    } catch {}
 }
 
 function obtenerUsuario(m) {
@@ -73,7 +102,7 @@ function tienePermiso(grupo, sender) {
     )
 }
 
-function extraerTexto(m, args = []) {
+function obtenerTexto(m, args = []) {
     const texto = (
         m.text ||
         m.body ||
@@ -85,14 +114,70 @@ function extraerTexto(m, args = []) {
     return texto.replace(/^\S+\s*/, '').trim()
 }
 
+function obtenerMensajeCitado(m) {
+    return (
+        m.quoted?.message ||
+        m.message?.extendedTextMessage?.contextInfo?.quotedMessage ||
+        null
+    )
+}
+
+function esImagenCitada(m) {
+    const citado = obtenerMensajeCitado(m)
+
+    return Boolean(
+        citado?.imageMessage ||
+        m.quoted?.mimetype?.startsWith('image/')
+    )
+}
+
+async function descargarImagen(m) {
+    if (!m.quoted) return null
+
+    if (typeof m.quoted.download === 'function') {
+        const buffer = await m.quoted.download()
+
+        if (buffer) {
+            return {
+                data: Buffer.from(buffer).toString('base64'),
+                mimetype: m.quoted.mimetype || 'image/jpeg'
+            }
+        }
+    }
+
+    return null
+}
+
+async function enviarTextoEImagenes(sock, chat, apartado) {
+    if (apartado.texto) {
+        await sock.sendMessage(chat, {
+            text: apartado.texto
+        })
+    }
+
+    for (const imagen of apartado.imagenes) {
+        try {
+            await sock.sendMessage(chat, {
+                image: Buffer.from(imagen.data, 'base64'),
+                mimetype: imagen.mimetype || 'image/jpeg'
+            })
+        } catch {}
+    }
+
+    if (!apartado.texto && apartado.imagenes.length === 0) {
+        await sock.sendMessage(chat, {
+            text: '> ⚠️ Todavía no hay información guardada.'
+        })
+    }
+}
+
 handler.run = async (sock, m, args = []) => {
     const chat = m.chat || m.key?.remoteJid
     const sender = m.sender || m.key?.participant
-    const esGrupo = chat?.endsWith('@g.us')
 
-    if (!esGrupo || !sender) return
+    if (!chat?.endsWith('@g.us') || !sender) return
 
-    const textoComando = (
+    const mensaje = (
         m.text ||
         m.body ||
         m.message?.conversation ||
@@ -100,7 +185,7 @@ handler.run = async (sock, m, args = []) => {
         ''
     ).trim()
 
-    const comando = textoComando
+    const comando = mensaje
         .split(/\s+/)[0]
         .replace(/^[.!/#]+/, '')
         .toLowerCase()
@@ -108,13 +193,12 @@ handler.run = async (sock, m, args = []) => {
     const db = leerDB()
     const grupo = obtenerGrupo(db, chat)
 
-    // Si no existe vendedor principal:
-    // Solo .ventas muestra aviso.
-    // Los demás comandos no responden.
+    // Sin vendedor principal
     if (!grupo.principal) {
         if (comando === 'ventas') {
+            await reaccion(sock, m, '⚠️')
             return m.reply(
-                '⚠️ Este grupo aún no tiene un vendedor principal. Un administrador debe configurarlo con .setventas'
+                '> ⚠️ Este grupo aún no tiene vendedor principal.\n> Un administrador debe configurarlo con .setventas'
             )
         }
 
@@ -126,81 +210,103 @@ handler.run = async (sock, m, args = []) => {
 
     // AYUDA
     if (comando === 'ventashelp') {
+        await reaccion(sock, m, '🐸')
+
         return m.reply(
-`🐸 *SISTEMA DE VENTAS*
+`> 🐸 *SISTEMA DE VENTAS*
 
-.setventas <texto>
-.ventas
+> .setventas <texto>
+> .ventas
+> .delventas
 
-.setdiamantes <texto>
-.diamantes
-.deldiamantes
+> .setdiamantes <texto>
+> .diamantes
+> .deldiamantes
 
-.setplataformas <texto>
-.plataformas
-.delplataformas
+> .setplataformas <texto>
+> .plataformas
+> .delplataformas
 
-.addventa @usuario
-.deladd @usuario
-.vendedores
+> .addventa @usuario
+> .deladd @usuario
+> .vendedores
 
-.delventas`
+> Para agregar imágenes, responde a una imagen con el comando correspondiente.`
         )
     }
 
-    // CONFIGURAR VENDEDOR PRINCIPAL
+    // CREAR SISTEMA Y VENDEDOR PRINCIPAL
     if (comando === 'setventas' && !grupo.principal) {
         if (!(await esAdmin(sock, chat, sender))) {
+            await reaccion(sock, m, '❌')
             return m.reply(
-                '❌ Solo los administradores pueden crear el sistema de ventas.'
+                '> ❌ Solo los administradores pueden crear el sistema de ventas.'
             )
         }
 
-        const contenido = extraerTexto(m, args)
+        const contenido = obtenerTexto(m, args)
+        let imagen = null
 
-        if (!contenido) {
-            return m.reply('Escribe el texto. Ejemplo: .setventas Vendo cuentas y servicios.')
+        if (esImagenCitada(m)) {
+            try {
+                imagen = await descargarImagen(m)
+            } catch {}
+        }
+
+        if (!contenido && !imagen) {
+            await reaccion(sock, m, '❌')
+            return m.reply(
+                '> Escribe el texto o responde a una imagen.'
+            )
         }
 
         grupo.principal = sender
-        grupo.textos.ventas = contenido
+
+        if (contenido) {
+            grupo.textos.ventas.texto = contenido
+        }
+
+        if (imagen) {
+            grupo.textos.ventas.imagenes.push(imagen)
+        }
 
         guardarDB(db)
+        await reaccion(sock, m, '✅')
 
         return m.reply(
-            `✅ Sistema creado.\n👑 Vendedor principal: @${sender.split('@')[0]}`,
+            `> ✅ Sistema de ventas configurado.\n> 👑 Vendedor principal: @${sender.split('@')[0]}`,
             { mentions: [sender] }
         )
     }
 
-    // A PARTIR DE AQUÍ SE REQUIERE VENDEDOR PRINCIPAL
     if (!grupo.principal) return
 
     // AGREGAR VENDEDOR
     if (comando === 'addventa') {
         if (sender !== grupo.principal) {
-            return m.reply('❌ Solo el vendedor principal puede agregar vendedores.')
+            await reaccion(sock, m, '❌')
+            return m.reply('> ❌ Solo el vendedor principal puede agregar vendedores.')
         }
 
         const usuario = obtenerUsuario(m)
 
         if (!usuario) {
-            return m.reply('Menciona o responde al mensaje del usuario.')
+            await reaccion(sock, m, '❌')
+            return m.reply('> Menciona o responde al mensaje del usuario.')
         }
 
-        if (usuario === grupo.principal) {
-            return m.reply('Ese usuario ya es el vendedor principal.')
-        }
-
-        if (grupo.vendedores.includes(usuario)) {
-            return m.reply('Ese usuario ya es vendedor.')
+        if (usuario === grupo.principal || grupo.vendedores.includes(usuario)) {
+            await reaccion(sock, m, '⚠️')
+            return m.reply('> ⚠️ Ese usuario ya está registrado.')
         }
 
         grupo.vendedores.push(usuario)
         guardarDB(db)
 
+        await reaccion(sock, m, '✅')
+
         return m.reply(
-            `✅ Vendedor agregado: @${usuario.split('@')[0]}`,
+            `> ✅ Vendedor agregado: @${usuario.split('@')[0]}`,
             { mentions: [usuario] }
         )
     }
@@ -208,28 +314,34 @@ handler.run = async (sock, m, args = []) => {
     // ELIMINAR VENDEDOR
     if (comando === 'deladd') {
         if (sender !== grupo.principal) {
-            return m.reply('❌ Solo el vendedor principal puede quitar vendedores.')
+            await reaccion(sock, m, '❌')
+            return m.reply('> ❌ Solo el vendedor principal puede quitar vendedores.')
         }
 
         const usuario = obtenerUsuario(m)
 
         if (!usuario) {
-            return m.reply('Menciona o responde al mensaje del vendedor.')
+            await reaccion(sock, m, '❌')
+            return m.reply('> Menciona o responde al vendedor.')
         }
 
         if (usuario === grupo.principal) {
-            return m.reply('❌ No puedes eliminar al vendedor principal.')
+            await reaccion(sock, m, '❌')
+            return m.reply('> ❌ No puedes eliminar al vendedor principal.')
         }
 
         if (!grupo.vendedores.includes(usuario)) {
-            return m.reply('Ese usuario no está registrado como vendedor.')
+            await reaccion(sock, m, '⚠️')
+            return m.reply('> Ese usuario no está registrado.')
         }
 
         grupo.vendedores = grupo.vendedores.filter(v => v !== usuario)
         guardarDB(db)
 
+        await reaccion(sock, m, '✅')
+
         return m.reply(
-            `✅ Vendedor eliminado: @${usuario.split('@')[0]}`,
+            `> ✅ Vendedor eliminado: @${usuario.split('@')[0]}`,
             { mentions: [usuario] }
         )
     }
@@ -237,80 +349,114 @@ handler.run = async (sock, m, args = []) => {
     // LISTA DE VENDEDORES
     if (comando === 'vendedores') {
         const lista = [
-            `👑 Principal: @${grupo.principal.split('@')[0]}`,
+            `> 👑 Principal: @${grupo.principal.split('@')[0]}`,
             ...grupo.vendedores.map(
-                v => `🛍️ Vendedor: @${v.split('@')[0]}`
+                v => `> 🛍️ Vendedor: @${v.split('@')[0]}`
             )
         ]
 
-        const mentions = [grupo.principal, ...grupo.vendedores]
+        await reaccion(sock, m, '✅')
 
         return m.reply(
             `🐸 *VENDEDORES DEL GRUPO*\n\n${lista.join('\n')}`,
-            { mentions }
+            { mentions: [grupo.principal, ...grupo.vendedores] }
         )
     }
 
-    const comandosTexto = {
+    const guardar = {
         setventas: 'ventas',
         setdiamantes: 'diamantes',
         setplataformas: 'plataformas'
     }
 
-    const comandosEliminar = {
-        delventas: 'ventas',
-        deldiamantes: 'diamantes',
-        delplataformas: 'plataformas'
-    }
-
-    const comandosMostrar = [
+    const mostrar = [
         'ventas',
         'diamantes',
         'plataformas'
     ]
 
-    // GUARDAR O EDITAR TEXTOS
-    if (comandosTexto[comando]) {
-        if (!tienePermiso(grupo, sender)) {
-            return m.reply('❌ Solo el vendedor principal o sus vendedores pueden editar.')
-        }
-
-        const tipo = comandosTexto[comando]
-        const contenido = extraerTexto(m, args)
-
-        if (!contenido) {
-            return m.reply(`Escribe el texto que deseas guardar.`)
-        }
-
-        grupo.textos[tipo] = contenido
-        guardarDB(db)
-
-        return m.reply(`✅ Texto de ${tipo} guardado correctamente.`)
+    const eliminar = {
+        delventas: 'ventas',
+        deldiamantes: 'diamantes',
+        delplataformas: 'plataformas'
     }
 
-    // MOSTRAR TEXTOS
-    if (comandosMostrar.includes(comando)) {
-        const contenido = grupo.textos[comando]
-
-        if (!contenido) {
-            return m.reply(`⚠️ Todavía no hay información de ${comando}.`)
+    // GUARDAR TEXTO E IMÁGENES
+    if (guardar[comando]) {
+        if (!tienePermiso(grupo, sender)) {
+            await reaccion(sock, m, '❌')
+            return m.reply(
+                '> ❌ Solo el vendedor principal o sus vendedores pueden editar.'
+            )
         }
 
-        return m.reply(contenido)
+        const tipo = guardar[comando]
+        const contenido = obtenerTexto(m, args)
+
+        let imagen = null
+
+        if (esImagenCitada(m)) {
+            try {
+                imagen = await descargarImagen(m)
+            } catch {}
+        }
+
+        if (!contenido && !imagen) {
+            await reaccion(sock, m, '❌')
+            return m.reply(
+                '> Escribe un texto o responde a una imagen para agregarla.'
+            )
+        }
+
+        if (contenido) {
+            grupo.textos[tipo].texto = contenido
+        }
+
+        if (imagen) {
+            grupo.textos[tipo].imagenes.push(imagen)
+        }
+
+        guardarDB(db)
+        await reaccion(sock, m, '✅')
+
+        return m.reply(
+            `> ✅ Información de ${tipo} guardada.\n> 🖼️ Imágenes: ${grupo.textos[tipo].imagenes.length}`
+        )
     }
 
-    // ELIMINAR TEXTOS
-    if (comandosEliminar[comando]) {
+    // MOSTRAR TEXTO E IMÁGENES
+    if (mostrar.includes(comando)) {
+        await reaccion(sock, m, '🔎')
+
+        return enviarTextoEImagenes(
+            sock,
+            chat,
+            grupo.textos[comando]
+        )
+    }
+
+    // ELIMINAR TEXTO E IMÁGENES
+    if (eliminar[comando]) {
         if (!tienePermiso(grupo, sender)) {
-            return m.reply('❌ Solo el vendedor principal o sus vendedores pueden eliminar.')
+            await reaccion(sock, m, '❌')
+            return m.reply(
+                '> ❌ Solo el vendedor principal o sus vendedores pueden eliminar.'
+            )
         }
 
-        const tipo = comandosEliminar[comando]
+        const tipo = eliminar[comando]
 
-        grupo.textos[tipo] = ''
+        grupo.textos[tipo] = {
+            texto: '',
+            imagenes: []
+        }
+
         guardarDB(db)
+        await reaccion(sock, m, '🗑️')
 
-        return m.reply(`✅ Texto de ${tipo} eliminado.`)
+        return m.reply(
+            `> ✅ Información e imágenes de ${tipo} eliminadas.`
+        )
     }
 }
 
