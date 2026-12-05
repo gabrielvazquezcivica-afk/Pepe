@@ -17,6 +17,7 @@ const ordenTags = [
   'ia',
   'juegos',
   'rpg',
+  'ventas',
   'owner',
   'stickers',
   'nsfw',
@@ -37,6 +38,7 @@ const categoriasInfo = {
   stickers: { nombre: '𝐒𝐓𝐈𝐂𝐊𝐄𝐑𝐒', emoji: '🎨' },
   nsfw: { nombre: '𝐍𝐒𝐅𝐖', emoji: '🔞' },
   anime: { nombre: '𝐀𝐍𝐈𝐌𝐄', emoji: '🌸' },
+  ventas: { nombre: '𝐕𝐄𝐍𝐓𝐀𝐒', emoji: '💰' },
   'free fire': { nombre: '𝐅𝐑𝐄𝐄 𝐅𝐈𝐑𝐄', emoji: '🥷🏻' },
   ia: { nombre: '𝐈𝐀', emoji: '🤖' }
 }
