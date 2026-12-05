@@ -1,16 +1,50 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { downloadMediaMessage } from '@whiskeysockets/baileys'
+
+import {
+    proto,
+    downloadMediaMessage,
+    prepareWAMessageMedia,
+    generateWAMessageFromContent
+} from '@whiskeysockets/baileys'
 
 const DB_DIR = './database'
 const DB_FILE = path.join(DB_DIR, 'ventas-textos.json')
+const MAX_IMAGES = 10
 
 const handler = {}
 
-function leerDB() {
-    if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true })
-    if (!fs.existsSync(DB_FILE)) fs.writeFileSync(DB_FILE, '{}')
+// Crear apartado
+function crearApartado() {
+    return {
+        texto: '',
+        imagenes: []
+    }
+}
+
+// Crear grupo
+function crearGrupo() {
+    return {
+        principal: null,
+        vendedores: [],
+        textos: {
+            ventas: crearApartado(),
+            diamantes: crearApartado(),
+            plataformas: crearApartado()
+        }
+    }
+}
+
+// Cargar base de datos
+function cargarDB() {
+    if (!fs.existsSync(DB_DIR)) {
+        fs.mkdirSync(DB_DIR, { recursive: true })
+    }
+
+    if (!fs.existsSync(DB_FILE)) {
+        fs.writeFileSync(DB_FILE, '{}')
+    }
 
     try {
         return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
@@ -19,540 +53,722 @@ function leerDB() {
     }
 }
 
+// Guardar base de datos
 function guardarDB(db) {
     fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2))
 }
 
+// Obtener grupo
 function obtenerGrupo(db, chat) {
-    if (!db[chat]) {
-        db[chat] = {
-            principal: null,
-            vendedores: [],
-            textos: {}
-        }
-    }
+    if (!db[chat]) db[chat] = crearGrupo()
 
-    if (!db[chat].vendedores) db[chat].vendedores = []
-    if (!db[chat].textos) db[chat].textos = {}
+    const grupo = db[chat]
+
+    grupo.textos ||= {}
 
     for (const tipo of ['ventas', 'diamantes', 'plataformas']) {
-        const actual = db[chat].textos[tipo]
+        const actual = grupo.textos[tipo]
 
         if (typeof actual === 'string') {
-            db[chat].textos[tipo] = {
+            grupo.textos[tipo] = {
                 texto: actual,
                 imagenes: []
             }
-        }
-
-        if (!db[chat].textos[tipo]) {
-            db[chat].textos[tipo] = {
-                texto: '',
-                imagenes: []
-            }
-        }
-
-        if (!Array.isArray(db[chat].textos[tipo].imagenes)) {
-            db[chat].textos[tipo].imagenes = []
+        } else if (!actual || typeof actual !== 'object') {
+            grupo.textos[tipo] = crearApartado()
+        } else {
+            grupo.textos[tipo].texto ||= ''
+            grupo.textos[tipo].imagenes ||= []
         }
     }
 
-    return db[chat]
+    grupo.vendedores ||= []
+    grupo.principal ||= null
+
+    return grupo
 }
 
-async function reaccion(sock, m, emoji) {
-    try {
-        await sock.sendMessage(m.chat || m.key.remoteJid, {
-            react: {
-                text: emoji,
-                key: m.key
-            }
-        })
-    } catch {}
+// Obtener mensaje real
+function obtenerMensajeReal(message) {
+    let msg = message
+
+    while (msg) {
+        if (msg.ephemeralMessage?.message) {
+            msg = msg.ephemeralMessage.message
+            continue
+        }
+
+        if (msg.viewOnceMessage?.message) {
+            msg = msg.viewOnceMessage.message
+            continue
+        }
+
+        if (msg.viewOnceMessageV2?.message) {
+            msg = msg.viewOnceMessageV2.message
+            continue
+        }
+
+        if (msg.viewOnceMessageV2Extension?.message) {
+            msg = msg.viewOnceMessageV2Extension.message
+            continue
+        }
+
+        break
+    }
+
+    return msg || {}
 }
 
-async function responder(sock, m, texto, extra = {}) {
-    return sock.sendMessage(
-        m.chat || m.key.remoteJid,
-        { text: texto, ...extra },
-        { quoted: m }
-    )
-}
-
+// Obtener texto
 function obtenerTextoMensaje(m) {
+    const msg = obtenerMensajeReal(m.message)
+
     return (
         m.text ||
         m.body ||
-        m.message?.conversation ||
-        m.message?.extendedTextMessage?.text ||
-        m.message?.imageMessage?.caption ||
-        m.message?.videoMessage?.caption ||
+        msg.conversation ||
+        msg.extendedTextMessage?.text ||
+        msg.imageMessage?.caption ||
+        msg.videoMessage?.caption ||
         ''
     ).trim()
 }
 
-function obtenerComando(m) {
-    return obtenerTextoMensaje(m)
-        .split(/\s+/)[0]
-        .replace(/^[.!/#]+/, '')
-        .toLowerCase()
-}
-
-function obtenerContenido(m) {
+// Obtener contenido del comando
+function obtenerContenido(m, args = []) {
     const texto = obtenerTextoMensaje(m)
-    return texto.replace(/^\S+\s*/, '').trim()
-}
 
-function obtenerContexto(m) {
-    return (
-        m.message?.extendedTextMessage?.contextInfo ||
-        m.message?.imageMessage?.contextInfo ||
-        m.message?.videoMessage?.contextInfo ||
-        m.message?.documentMessage?.contextInfo ||
-        {}
-    )
-}
-
-function obtenerUsuario(m) {
-    const contexto = obtenerContexto(m)
-
-    return (
-        m.mentionedJid?.[0] ||
-        m.quoted?.sender ||
-        m.quoted?.participant ||
-        contexto.participant ||
-        null
-    )
-}
-
-function obtenerImagenActual(m) {
-    const message = m.message || {}
-
-    return (
-        message.imageMessage ||
-        message.viewOnceMessage?.message?.imageMessage ||
-        message.viewOnceMessageV2?.message?.imageMessage ||
-        null
-    )
-}
-
-function obtenerImagenCitada(m) {
-    const citado =
-        m.quoted?.message ||
-        obtenerContexto(m).quotedMessage
-
-    if (!citado) return null
-
-    return (
-        citado.imageMessage ||
-        citado.viewOnceMessage?.message?.imageMessage ||
-        citado.viewOnceMessageV2?.message?.imageMessage ||
-        null
-    )
-}
-
-async function descargarImagen(sock, m) {
-    const imagenActual = obtenerImagenActual(m)
-    const imagenCitada = obtenerImagenCitada(m)
-
-    let mensaje
-
-    if (imagenActual) {
-        mensaje = m
-    } else if (imagenCitada) {
-        const contexto = obtenerContexto(m)
-
-        mensaje = {
-            key: {
-                remoteJid: m.chat || m.key?.remoteJid,
-                participant: contexto.participant,
-                id: contexto.stanzaId,
-                fromMe: false
-            },
-            message: {
-                imageMessage: imagenCitada
-            }
-        }
-    } else {
-        return null
+    if (texto) {
+        return texto
+            .replace(/^[.!/#]/, '')
+            .replace(/^\S+\s*/, '')
+            .trim()
     }
 
+    return args.join(' ').trim()
+}
+
+// Obtener imagen actual
+function obtenerImagenActual(m) {
+    const msg = obtenerMensajeReal(m.message)
+    return msg.imageMessage || null
+}
+
+// Obtener imagen citada
+function obtenerImagenCitada(m) {
+    const msg = obtenerMensajeReal(m.message)
+
+    const context =
+        msg.extendedTextMessage?.contextInfo ||
+        msg.imageMessage?.contextInfo ||
+        msg.videoMessage?.contextInfo
+
+    if (!context?.quotedMessage) return null
+
+    const quoted = obtenerMensajeReal(context.quotedMessage)
+
+    if (!quoted.imageMessage) return null
+
+    return {
+        key: {
+            remoteJid: m.chat || m.key?.remoteJid,
+            id: context.stanzaId,
+            participant: context.participant
+        },
+        message: context.quotedMessage
+    }
+}
+
+// Descargar imagen
+async function descargarImagen(sock, m) {
+    let mensaje = null
+
+    if (obtenerImagenActual(m)) {
+        mensaje = m
+    } else {
+        mensaje = obtenerImagenCitada(m)
+    }
+
+    if (!mensaje) return null
+
     try {
-        let buffer
+        const buffer = await downloadMediaMessage(
+            mensaje,
+            'buffer',
+            {},
+            {
+                logger: sock.logger,
+                reuploadRequest: sock.updateMediaMessage
+            }
+        )
 
-        if (imagenActual && typeof m.download === 'function') {
-            buffer = await m.download()
-        }
+        if (!buffer?.length) return null
 
-        if (!buffer && !imagenActual && typeof m.quoted?.download === 'function') {
-            buffer = await m.quoted.download()
-        }
-
-        if (!buffer) {
-            buffer = await downloadMediaMessage(
-                mensaje,
-                'buffer',
-                {},
-                {
-                    logger: sock.logger,
-                    reuploadRequest: sock.updateMediaMessage
-                }
-            )
-        }
-
-        if (!buffer) return null
-
-        const media = imagenActual || imagenCitada
+        const real = obtenerMensajeReal(mensaje.message)
 
         return {
             data: Buffer.from(buffer).toString('base64'),
-            mimetype: media.mimetype || 'image/jpeg'
+            mimetype: real.imageMessage?.mimetype || 'image/jpeg'
         }
     } catch (error) {
-        console.error('[PEPE VENTAS] Error descargando imagen:', error)
+        console.error('[PEPE VENTAS] Error descargando imagen:', error.message)
         return null
     }
 }
 
-async function esAdmin(sock, chat, sender) {
+// Reaccionar
+async function reaccion(sock, m, emoji) {
+    return sock.sendMessage(
+        m.chat || m.key?.remoteJid,
+        {
+            react: {
+                text: emoji,
+                key: m.key
+            }
+        }
+    ).catch(() => {})
+}
+
+// Responder
+async function responder(sock, m, texto) {
+    return sock.sendMessage(
+        m.chat || m.key?.remoteJid,
+        { text: texto },
+        { quoted: m }
+    )
+}
+
+// Normalizar JID
+function normalizarJid(jid = '') {
+    return jid.replace(/:\d+@/, '@')
+}
+
+// Comparar usuarios
+function mismoUsuario(a, b) {
+    return normalizarJid(a) === normalizarJid(b)
+}
+
+// Comprobar administrador
+async function esAdmin(sock, chat, usuario) {
     try {
         const metadata = await sock.groupMetadata(chat)
 
-        const participante = metadata.participants.find(
-            p => (p.id || p.jid) === sender
+        const participante = metadata.participants.find(p =>
+            mismoUsuario(p.id, usuario)
         )
 
-        return ['admin', 'superadmin'].includes(participante?.admin)
+        return (
+            participante?.admin === 'admin' ||
+            participante?.admin === 'superadmin'
+        )
     } catch {
         return false
     }
 }
 
-function tienePermiso(grupo, sender) {
+// Obtener remitente
+function obtenerUsuario(m) {
     return (
-        grupo.principal === sender ||
-        grupo.vendedores.includes(sender)
+        m.sender ||
+        m.key?.participant ||
+        m.participant ||
+        ''
     )
 }
 
+// Obtener usuario mencionado o citado
+function obtenerObjetivo(m) {
+    const msg = obtenerMensajeReal(m.message)
 
-async function mostrarApartado(sock, m, apartado) {
-    const chat = m.chat || m.key?.remoteJid
+    const context =
+        msg.extendedTextMessage?.contextInfo ||
+        msg.imageMessage?.contextInfo
 
-    if (!apartado.texto && apartado.imagenes.length === 0) {
-        return responder(
-            sock,
-            m,
-            '> ⚠️ Todavía no hay información guardada.'
-        )
+    const mencionado =
+        m.mentionedJid?.[0] ||
+        context?.mentionedJid?.[0]
+
+    if (mencionado) return mencionado
+    if (context?.participant) return context.participant
+    if (m.quoted?.sender) return m.quoted.sender
+
+    return null
+}
+
+// Comprobar vendedor
+function esVendedor(grupo, usuario) {
+    if (!usuario) return false
+
+    if (grupo.principal && mismoUsuario(grupo.principal, usuario)) {
+        return true
     }
 
-    if (apartado.imagenes.length === 0) {
+    return grupo.vendedores.some(v => mismoUsuario(v, usuario))
+}
+
+// Comprobar vendedor principal
+function esPrincipal(grupo, usuario) {
+    return Boolean(
+        grupo.principal &&
+        mismoUsuario(grupo.principal, usuario)
+    )
+}
+
+// Mostrar catálogo
+async function mostrarApartado(sock, m, apartado, titulo) {
+    const chat = m.chat || m.key?.remoteJid
+    const imagenes = apartado.imagenes || []
+    const texto = apartado.texto || ''
+
+    if (!texto && !imagenes.length) {
+        return responder(sock, m, '> ⚠️ Todavía no hay información guardada.')
+    }
+
+    if (!imagenes.length) {
         return sock.sendMessage(
             chat,
-            { text: apartado.texto },
+            { text: texto },
             { quoted: m }
         )
     }
 
-    const imagenes = apartado.imagenes.map((imagen, i) => ({
-        image: Buffer.from(imagen.data, 'base64'),
-        mimetype: imagen.mimetype || 'image/jpeg',
-        caption: i === 0 ? apartado.texto : ''
-    }))
+    if (imagenes.length === 1) {
+        return sock.sendMessage(
+            chat,
+            {
+                image: Buffer.from(imagenes[0].data, 'base64'),
+                mimetype: imagenes[0].mimetype || 'image/jpeg',
+                caption: texto || `🐸 PEPE BOT — ${titulo} 💚`
+            },
+            { quoted: m }
+        )
+    }
 
-    return sock.sendAlbumMessage(
+    const Interactive = proto.Message.InteractiveMessage
+    const Carousel = Interactive?.CarouselMessage
+
+    if (
+        typeof Interactive?.fromObject !== 'function' ||
+        typeof Carousel?.fromObject !== 'function'
+    ) {
+        throw new Error('Tu instalación de Baileys no tiene disponible el esquema de carrusel.')
+    }
+
+    const cards = []
+
+    for (let i = 0; i < imagenes.length; i++) {
+        try {
+            const buffer = Buffer.from(imagenes[i].data, 'base64')
+
+            const media = await prepareWAMessageMedia(
+                { image: buffer },
+                { upload: sock.waUploadToServer }
+            )
+
+            if (!media?.imageMessage) continue
+
+            const card = Interactive.fromObject({
+                header: {
+                    title: '🐸 PEPE BOT',
+                    hasMediaAttachment: true,
+                    ...media
+                },
+                body: {
+                    text: `💚 ${titulo}\n\n🖼️ Imagen: ${i + 1}/${imagenes.length}`
+                },
+                footer: {
+                    text: '🐸 PEPE BOT'
+                },
+                nativeFlowMessage: {
+                    buttons: [],
+                    messageVersion: 1
+                }
+            })
+
+            cards.push(card)
+        } catch (error) {
+            console.error(`[PEPE VENTAS] Error preparando imagen ${i + 1}:`, error.message)
+        }
+    }
+
+    if (!cards.length) {
+        throw new Error('No se pudieron preparar las imágenes.')
+    }
+
+    const carouselMessage = Carousel.fromObject({
+        cards,
+        messageVersion: 1
+    })
+
+    const interactiveMessage = Interactive.fromObject({
+        body: {
+            text:
+                `🐸 *PEPE BOT — ${titulo.toUpperCase()}* 💚\n\n` +
+                `${texto || 'Aquí tienes nuestro catálogo.'}\n\n` +
+                `🖼️ Imágenes: ${cards.length}\n` +
+                'Desliza para ver todas las imágenes. ✨'
+        },
+        footer: {
+            text: '💚 PEPE BOT'
+        },
+        header: {
+            title: titulo,
+            hasMediaAttachment: false
+        },
+        carouselMessage
+    })
+
+    const message = generateWAMessageFromContent(
         chat,
-        imagenes,
-        { quoted: m }
+        {
+            viewOnceMessage: {
+                message: {
+                    messageContextInfo: {
+                        deviceListMetadata: {},
+                        deviceListMetadataVersion: 2
+                    },
+                    interactiveMessage
+                }
+            }
+        },
+        {
+            userJid: sock.user.id,
+            quoted: m
+        }
+    )
+
+    if (!message?.message || !message?.key?.id) {
+        throw new Error('No se pudo generar el carrusel.')
+    }
+
+    return sock.relayMessage(
+        chat,
+        message.message,
+        {
+            messageId: message.key.id
+        }
     )
 }
 
+// Guardar catálogo
+async function guardarApartado(sock, m, grupo, tipo, titulo, args, db) {
+    const contenido = obtenerContenido(m, args)
+    const imagen = await descargarImagen(sock, m)
+    const apartado = grupo.textos[tipo]
+
+    if (contenido) {
+        apartado.texto = contenido
+    }
+
+    if (imagen) {
+        if (apartado.imagenes.length >= MAX_IMAGES) {
+            return responder(
+                sock,
+                m,
+                `> ⚠️ El catálogo ya tiene el máximo de ${MAX_IMAGES} imágenes.`
+            )
+        }
+
+        apartado.imagenes.push(imagen)
+    }
+
+    if (!contenido && !imagen) {
+        return responder(
+            sock,
+            m,
+            '> ⚠️ Escribe el texto o envía/responde a una imagen para guardarla.'
+        )
+    }
+
+    guardarDB(db)
+
+    await reaccion(sock, m, '✅')
+
+    return responder(
+        sock,
+        m,
+        `> ✅ *${titulo} actualizado correctamente.*\n` +
+        `> 📝 Texto: ${apartado.texto ? 'Guardado' : 'Sin texto'}\n` +
+        `> 🖼️ Imágenes: ${apartado.imagenes.length}/${MAX_IMAGES}`
+    )
+}
+
+// Ejecutar comandos
 handler.run = async (sock, m, args = []) => {
     const chat = m.chat || m.key?.remoteJid
-    const sender = m.sender || m.key?.participant
+    const usuario = obtenerUsuario(m)
 
-    if (!chat?.endsWith('@g.us') || !sender) return
+    if (!chat || !chat.endsWith('@g.us')) return
 
-    const comando = obtenerComando(m)
+    const texto = obtenerTextoMensaje(m)
+    const comando = texto
+        .split(/\s+/)[0]
+        ?.replace(/^[.!/#]/, '')
+        .toLowerCase()
 
-    const db = leerDB()
+    if (!comando) return
+
+    const comandosPermitidos = [
+        'setventas',
+        'ventas',
+        'delventas',
+        'setdiamantes',
+        'diamantes',
+        'deldiamantes',
+        'setplataformas',
+        'plataformas',
+        'delplataformas',
+        'addventa',
+        'deladd',
+        'vendedores',
+        'ventashelp'
+    ]
+
+    if (!comandosPermitidos.includes(comando)) return
+
+    const db = cargarDB()
     const grupo = obtenerGrupo(db, chat)
 
-    // SIN VENDEDOR PRINCIPAL
+    if (comando === 'ventashelp') {
+        return responder(
+            sock,
+            m,
+            '🐸 *PEPE BOT — VENTAS* 💚\n\n' +
+            '📌 *CATÁLOGOS*\n' +
+            '• .setventas texto\n' +
+            '• .ventas\n' +
+            '• .delventas\n\n' +
+            '💎 *DIAMANTES*\n' +
+            '• .setdiamantes texto\n' +
+            '• .diamantes\n' +
+            '• .deldiamantes\n\n' +
+            '📱 *PLATAFORMAS*\n' +
+            '• .setplataformas texto\n' +
+            '• .plataformas\n' +
+            '• .delplataformas\n\n' +
+            '👥 *VENDEDORES*\n' +
+            '• .addventa @usuario\n' +
+            '• .deladd @usuario\n' +
+            '• .vendedores\n\n' +
+            '🖼️ Envía imágenes con el comando o responde a una imagen para agregarla.'
+        )
+    }
+
     if (!grupo.principal) {
         if (comando === 'ventas') {
-            await reaccion(sock, m, '⚠️')
-
-            return responder(sock, m,
-                '> ⚠️ Este grupo aún no tiene vendedor principal.\n> Un administrador debe configurarlo con .setventas')
+            return responder(sock, m, '> ⚠️ Este grupo todavía no tiene un vendedor principal.')
         }
 
-        if (comando !== 'setventas' && comando !== 'ventashelp') return
-    }
+        if (comando !== 'setventas') return
 
-    // AYUDA
-    if (comando === 'ventashelp') {
-        await reaccion(sock, m, '🐸')
+        const admin = await esAdmin(sock, chat, usuario)
 
-        return responder(sock, m,
-`> 🐸 *SISTEMA DE VENTAS*
-
-> .setventas <texto>
-> .ventas
-> .delventas
-
-> .setdiamantes <texto>
-> .diamantes
-> .deldiamantes
-
-> .setplataformas <texto>
-> .plataformas
-> .delplataformas
-
-> .addventa @usuario
-> .deladd @usuario
-> .vendedores
-
-> Para agregar imágenes, responde a ellas con el comando.
-> También puedes enviar el comando en la descripción de la imagen.`)
-    }
-
-    // CONFIGURAR VENDEDOR PRINCIPAL
-    if (comando === 'setventas' && !grupo.principal) {
-        if (!(await esAdmin(sock, chat, sender))) {
-            await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> ❌ Solo los administradores pueden crear el sistema de ventas.')
+        if (!admin) {
+            return responder(sock, m, '> ⚠️ Solo los administradores pueden configurar el vendedor principal.')
         }
 
-        const contenido = obtenerContenido(m)
-        const hayImagen = Boolean(
-            obtenerImagenActual(m) || obtenerImagenCitada(m)
+        grupo.principal = usuario
+        guardarDB(db)
+
+        return guardarApartado(
+            sock,
+            m,
+            grupo,
+            'ventas',
+            'VENTAS',
+            args,
+            db
         )
-
-        let imagen = null
-
-        if (hayImagen) {
-            imagen = await descargarImagen(sock, m)
-
-            if (!imagen) {
-                await reaccion(sock, m, '❌')
-                return responder(sock, m,
-                    '> ❌ No pude descargar la imagen.')
-            }
-        }
-
-        if (!contenido && !imagen) {
-            await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> Escribe un texto o manda una imagen con el comando.')
-        }
-
-        grupo.principal = sender
-
-        if (contenido) grupo.textos.ventas.texto = contenido
-        if (imagen) grupo.textos.ventas.imagenes.push(imagen)
-
-        guardarDB(db)
-        await reaccion(sock, m, '✅')
-
-        return responder(sock, m,
-            `> ✅ Sistema configurado.\n> 👑 Vendedor principal: @${sender.split('@')[0]}`,
-            { mentions: [sender] })
     }
 
-    if (!grupo.principal) return
-
-    // AGREGAR VENDEDOR
-    if (comando === 'addventa') {
-        if (sender !== grupo.principal) {
-            await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> ❌ Solo el vendedor principal puede agregar vendedores.')
-        }
-
-        const usuario = obtenerUsuario(m)
-
-        if (!usuario) {
-            await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> Menciona o responde al mensaje del usuario.')
-        }
-
-        if (usuario === grupo.principal || grupo.vendedores.includes(usuario)) {
-            await reaccion(sock, m, '⚠️')
-            return responder(sock, m,
-                '> ⚠️ Ese usuario ya está registrado.')
-        }
-
-        grupo.vendedores.push(usuario)
-        guardarDB(db)
-
-        await reaccion(sock, m, '✅')
-
-        return responder(sock, m,
-            `> ✅ Vendedor agregado: @${usuario.split('@')[0]}`,
-            { mentions: [usuario] })
+    const mostrar = {
+        ventas: 'ventas',
+        diamantes: 'diamantes',
+        plataformas: 'plataformas'
     }
 
-    // QUITAR VENDEDOR
-    if (comando === 'deladd') {
-        if (sender !== grupo.principal) {
-            await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> ❌ Solo el vendedor principal puede quitar vendedores.')
-        }
-
-        const usuario = obtenerUsuario(m)
-
-        if (!usuario) {
-            await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> Menciona o responde al vendedor.')
-        }
-
-        if (usuario === grupo.principal) {
-            await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> ❌ No puedes eliminar al vendedor principal.')
-        }
-
-        if (!grupo.vendedores.includes(usuario)) {
-            await reaccion(sock, m, '⚠️')
-            return responder(sock, m,
-                '> ⚠️ Ese usuario no está registrado.')
-        }
-
-        grupo.vendedores = grupo.vendedores.filter(v => v !== usuario)
-        guardarDB(db)
-
-        await reaccion(sock, m, '✅')
-
-        return responder(sock, m,
-            `> ✅ Vendedor eliminado: @${usuario.split('@')[0]}`,
-            { mentions: [usuario] })
-    }
-
-    // LISTA DE VENDEDORES
-    if (comando === 'vendedores') {
-        const lista = [
-            `> 👑 Principal: @${grupo.principal.split('@')[0]}`,
-            ...grupo.vendedores.map(
-                v => `> 🛍️ Vendedor: @${v.split('@')[0]}`
-            )
-        ]
-
-        await reaccion(sock, m, '✅')
-
-        return responder(sock, m,
-            `🐸 *VENDEDORES DEL GRUPO*\n\n${lista.join('\n')}`,
-            { mentions: [grupo.principal, ...grupo.vendedores] })
-    }
-
-    const guardar = {
-        setventas: 'ventas',
-        setdiamantes: 'diamantes',
-        setplataformas: 'plataformas'
-    }
-
-    const mostrar = ['ventas', 'diamantes', 'plataformas']
-
-    const eliminar = {
-        delventas: 'ventas',
-        deldiamantes: 'diamantes',
-        delplataformas: 'plataformas'
-    }
-
-    // GUARDAR TEXTO E IMÁGENES
-    if (guardar[comando]) {
-        if (!tienePermiso(grupo, sender)) {
-            await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> ❌ Solo el vendedor principal o sus vendedores pueden editar.')
-        }
-
-        const tipo = guardar[comando]
-        const contenido = obtenerContenido(m)
-
-        const hayImagen = Boolean(
-            obtenerImagenActual(m) || obtenerImagenCitada(m)
-        )
-
-        let imagen = null
-
-        if (hayImagen) {
-            imagen = await descargarImagen(sock, m)
-
-            if (!imagen) {
-                await reaccion(sock, m, '❌')
-                return responder(sock, m,
-                    '> ❌ No pude descargar la imagen. Intenta nuevamente.')
-            }
-        }
-
-        if (!contenido && !imagen) {
-            await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> Escribe un texto o manda una imagen con el comando.')
-        }
-
-        // Solo reemplaza el texto si se escribió uno nuevo.
-        if (contenido) {
-            grupo.textos[tipo].texto = contenido
-        }
-
-        // Las imágenes se acumulan.
-        if (imagen) {
-            grupo.textos[tipo].imagenes.push(imagen)
-        }
-
-        guardarDB(db)
-        await reaccion(sock, m, '✅')
-
-        return responder(sock, m,
-            `> ✅ ${tipo} actualizado.\n> 📝 Texto: ${grupo.textos[tipo].texto ? 'Guardado' : 'Sin texto'}\n> 🖼️ Imágenes guardadas: ${grupo.textos[tipo].imagenes.length}`)
-    }
-
-    // MOSTRAR INFORMACIÓN
-    if (mostrar.includes(comando)) {
+    if (mostrar[comando]) {
         await reaccion(sock, m, '🔎')
 
-        return mostrarApartado(sock, m, grupo.textos[comando])
-    }
+        try {
+            await mostrarApartado(
+                sock,
+                m,
+                grupo.textos[mostrar[comando]],
+                comando
+            )
 
-    // ELIMINAR INFORMACIÓN E IMÁGENES
-    if (eliminar[comando]) {
-        if (!tienePermiso(grupo, sender)) {
+            await reaccion(sock, m, '✅')
+        } catch (error) {
+            console.error('[PEPE VENTAS]', error)
+
             await reaccion(sock, m, '❌')
-            return responder(sock, m,
-                '> ❌ Solo el vendedor principal o sus vendedores pueden eliminar.')
+
+            await responder(sock, m, '> ❌ No se pudo mostrar el catálogo.')
         }
 
-        const tipo = eliminar[comando]
+        return
+    }
 
-        grupo.textos[tipo] = {
-            texto: '',
-            imagenes: []
+    if (!esVendedor(grupo, usuario)) return
+
+    const configuraciones = {
+        setventas: ['ventas', 'VENTAS'],
+        setdiamantes: ['diamantes', 'DIAMANTES'],
+        setplataformas: ['plataformas', 'PLATAFORMAS']
+    }
+
+    if (configuraciones[comando]) {
+        const [tipo, titulo] = configuraciones[comando]
+
+        await reaccion(sock, m, '🔎')
+
+        try {
+            return await guardarApartado(
+                sock,
+                m,
+                grupo,
+                tipo,
+                titulo,
+                args,
+                db
+            )
+        } catch (error) {
+            console.error('[PEPE VENTAS]', error)
+
+            await reaccion(sock, m, '❌')
+
+            return responder(sock, m, '> ❌ No se pudo guardar la información.')
+        }
+    }
+
+    const eliminaciones = {
+        delventas: ['ventas', 'VENTAS'],
+        deldiamantes: ['diamantes', 'DIAMANTES'],
+        delplataformas: ['plataformas', 'PLATAFORMAS']
+    }
+
+    if (eliminaciones[comando]) {
+        const [tipo, titulo] = eliminaciones[comando]
+
+        grupo.textos[tipo] = crearApartado()
+        guardarDB(db)
+
+        await reaccion(sock, m, '🗑️')
+
+        return responder(
+            sock,
+            m,
+            `> ✅ Se eliminó el texto y las imágenes de ${titulo}.`
+        )
+    }
+
+    if (comando === 'addventa') {
+        if (!esPrincipal(grupo, usuario)) {
+            return responder(sock, m, '> ⚠️ Solo el vendedor principal puede agregar vendedores.')
+        }
+
+        const objetivo = obtenerObjetivo(m)
+
+        if (!objetivo) {
+            return responder(sock, m, '> ⚠️ Menciona o responde al usuario que deseas agregar.')
+        }
+
+        if (mismoUsuario(objetivo, grupo.principal)) {
+            return responder(sock, m, '> ⚠️ Ese usuario ya es el vendedor principal.')
+        }
+
+        if (grupo.vendedores.some(v => mismoUsuario(v, objetivo))) {
+            return responder(sock, m, '> ⚠️ Ese usuario ya es vendedor.')
+        }
+
+        grupo.vendedores.push(objetivo)
+        guardarDB(db)
+
+        await reaccion(sock, m, '✅')
+
+        return responder(sock, m, '> ✅ Vendedor agregado correctamente.')
+    }
+
+    if (comando === 'deladd') {
+        if (!esPrincipal(grupo, usuario)) {
+            return responder(sock, m, '> ⚠️ Solo el vendedor principal puede eliminar vendedores.')
+        }
+
+        const objetivo = obtenerObjetivo(m)
+
+        if (!objetivo) {
+            return responder(sock, m, '> ⚠️ Menciona o responde al vendedor que deseas eliminar.')
+        }
+
+        if (mismoUsuario(objetivo, grupo.principal)) {
+            return responder(sock, m, '> ⚠️ No puedes eliminar al vendedor principal.')
+        }
+
+        const anterior = grupo.vendedores.length
+
+        grupo.vendedores = grupo.vendedores.filter(
+            v => !mismoUsuario(v, objetivo)
+        )
+
+        if (anterior === grupo.vendedores.length) {
+            return responder(sock, m, '> ⚠️ Ese usuario no está registrado como vendedor.')
         }
 
         guardarDB(db)
-        await reaccion(sock, m, '🗑️')
 
-        return responder(sock, m,
-            `> ✅ Información e imágenes de ${tipo} eliminadas.`)
+        await reaccion(sock, m, '✅')
+
+        return responder(sock, m, '> ✅ Vendedor eliminado correctamente.')
+    }
+
+    if (comando === 'vendedores') {
+        const lista = [
+            `👑 Principal: ${grupo.principal}`,
+            '',
+            '👥 Vendedores adicionales:',
+            grupo.vendedores.length
+                ? grupo.vendedores.map((v, i) => `${i + 1}. ${v}`).join('\n')
+                : 'Ninguno'
+        ]
+
+        return responder(
+            sock,
+            m,
+            '🐸 *PEPE BOT — VENDEDORES* 💚\n\n' + lista.join('\n')
+        )
     }
 }
 
 handler.command = [
-    'ventashelp',
-    'setventas', 'ventas', 'delventas',
-    'setdiamantes', 'diamantes', 'deldiamantes',
-    'setplataformas', 'plataformas', 'delplataformas',
-    'addventa', 'deladd', 'vendedores'
+    'setventas',
+    'ventas',
+    'delventas',
+    'setdiamantes',
+    'diamantes',
+    'deldiamantes',
+    'setplataformas',
+    'plataformas',
+    'delplataformas',
+    'addventa',
+    'deladd',
+    'vendedores',
+    'ventashelp'
 ]
 
-handler.help = ['ventashelp']
+handler.help = [
+    'setventas',
+    'ventas',
+    'setdiamantes',
+    'diamantes',
+    'setplataformas',
+    'plataformas',
+    'addventa',
+    'deladd',
+    'vendedores',
+    'ventashelp'
+]
+
 handler.tags = ['ventas']
 handler.menu = true
 
