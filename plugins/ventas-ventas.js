@@ -750,24 +750,26 @@ handler.run = async (sock, m, args = []) => {
     }
 
     if (comando === 'vendedores') {
-        const lista = [
-            grupo.principal
-                ? `👑 Principal: @${grupo.principal.split('@')[0]}`
-                : '👑 Principal: Sin configurar',
+    const lista = [
+        grupo.principal
+            ? `👑 Principal: @${grupo.principal.split('@')[0]}`
+            : '👑 Principal: Sin configurar',
 
-            ...grupo.vendedores.map(
-                v => `🛍️ Vendedor: @${v.split('@')[0]}`
-            )
-        ]
-
-        await responder(
-            sock,
-            m,
-            `🐸 *VENDEDORES DE PEPE BOT*\n\n${lista.join('\n')}`
+        ...grupo.vendedores.map(
+            v => `🛍️ Vendedor: @${v.split('@')[0]}`
         )
+    ]
 
-        return
-    }
+    await sock.sendMessage(chat, {
+        text: `🐸 *VENDEDORES DE PEPE BOT*\n\n${lista.join('\n')}`,
+        mentions: [
+            ...(grupo.principal ? [grupo.principal] : []),
+            ...grupo.vendedores
+        ]
+    }, { quoted: m })
+
+    return
+}
 
     if (comando === 'ventashelp') {
         await responder(
