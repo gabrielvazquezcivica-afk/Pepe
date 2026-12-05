@@ -37,6 +37,7 @@ const COMANDOS = [
     'delplataformas',
     'addventa',
     'deladd',
+    'delprincipal',
     'vendedores',
     'ventashelp'
 ]
@@ -670,6 +671,38 @@ handler.run = async (sock, m, args = []) => {
         return
     }
 
+    if (comando === 'delprincipal') {
+        if (
+            !grupo.principal ||
+            !esMismoUsuario(grupo.principal, usuario)
+        ) {
+            await reaccionar(sock, m, '❌')
+            return
+        }
+
+        delete db[chat]
+
+        guardarDB(db)
+
+        await reaccionar(sock, m, '🗑️')
+
+        await responder(
+            sock,
+            m,
+            `> 🗑️ *VENDEDOR PRINCIPAL ELIMINADO*\n\n` +
+            `> Se eliminó toda la información de este grupo:\n\n` +
+            `> 👑 Vendedor principal\n` +
+            `> 🛍️ Vendedores autorizados\n` +
+            `> 📦 Catálogo de ventas\n` +
+            `> 💎 Catálogo de diamantes\n` +
+            `> 🎮 Catálogo de plataformas\n` +
+            `> 🖼️ Todas las imágenes guardadas\n\n` +
+            `> 🐸 El grupo quedó sin vendedor principal. Un administrador podrá configurarlo nuevamente.`
+        )
+
+        return
+    }
+
     if (comando === 'addventa' || comando === 'deladd') {
         if (!grupo.principal || !esMismoUsuario(grupo.principal, usuario)) {
             await reaccionar(sock, m, '❌')
@@ -750,26 +783,26 @@ handler.run = async (sock, m, args = []) => {
     }
 
     if (comando === 'vendedores') {
-    const lista = [
-        grupo.principal
-            ? `👑 Principal: @${grupo.principal.split('@')[0]}`
-            : '👑 Principal: Sin configurar',
+        const lista = [
+            grupo.principal
+                ? `👑 Principal: @${grupo.principal.split('@')[0]}`
+                : '👑 Principal: Sin configurar',
 
-        ...grupo.vendedores.map(
-            v => `🛍️ Vendedor: @${v.split('@')[0]}`
-        )
-    ]
-
-    await sock.sendMessage(chat, {
-        text: `🐸 *VENDEDORES DE PEPE BOT*\n\n${lista.join('\n')}`,
-        mentions: [
-            ...(grupo.principal ? [grupo.principal] : []),
-            ...grupo.vendedores
+            ...grupo.vendedores.map(
+                v => `🛍️ Vendedor: @${v.split('@')[0]}`
+            )
         ]
-    }, { quoted: m })
 
-    return
-}
+        await sock.sendMessage(chat, {
+            text: `🐸 *VENDEDORES DE PEPE BOT*\n\n${lista.join('\n')}`,
+            mentions: [
+                ...(grupo.principal ? [grupo.principal] : []),
+                ...grupo.vendedores
+            ]
+        }, { quoted: m })
+
+        return
+    }
 
     if (comando === 'ventashelp') {
         await responder(
@@ -795,12 +828,9 @@ handler.run = async (sock, m, args = []) => {
             `👥 *Administrar vendedores*\n` +
             `> .addventa @usuario\n` +
             `> .deladd @usuario\n` +
-            `> .vendedores\n\n` +
-            `👑 *IMPORTANTE*\n` +
-            `> El primer administrador que configure un catálogo se convierte en vendedor principal.\n` +
-            `> Desde ese momento, los demás administradores no podrán editar ni eliminar información, a menos que el principal los agregue como vendedores.\n` +
-            `> Los vendedores autorizados conservan sus permisos aunque dejen de ser administradores.`
-        )
+            `> .vendedores\n` +
+            `> .delprincipal`
+)
     }
 }
 
@@ -816,6 +846,7 @@ handler.command = [
     'delplataformas',
     'addventa',
     'deladd',
+    'delprincipal',
     'vendedores',
     'ventashelp'
 ]
@@ -829,6 +860,7 @@ handler.help = [
     'setplataformas',
     'addventa',
     'deladd',
+    'delprincipal',
     'vendedores',
     'ventashelp'
 ]
