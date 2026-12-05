@@ -1,6 +1,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { downloadMediaMessage } from '@whiskeysockets/baileys'
 
 const DB_DIR = './database'
 const DB_FILE = path.join(DB_DIR, 'ventas-textos.json')
@@ -27,15 +28,13 @@ function obtenerGrupo(db, chat) {
         db[chat] = {
             principal: null,
             vendedores: [],
-            textos: {
-                ventas: { texto: '', imagenes: [] },
-                diamantes: { texto: '', imagenes: [] },
-                plataformas: { texto: '', imagenes: [] }
-            }
+            textos: {}
         }
     }
 
-    // Compatibilidad con la estructura anterior
+    if (!db[chat].vendedores) db[chat].vendedores = []
+    if (!db[chat].textos) db[chat].textos = {}
+
     for (const tipo of ['ventas', 'diamantes', 'plataformas']) {
         const actual = db[chat].textos[tipo]
 
@@ -72,19 +71,153 @@ async function reaccion(sock, m, emoji) {
     } catch {}
 }
 
+async function responder(sock, m, texto, extra = {}) {
+    return sock.sendMessage(
+        m.chat || m.key.remoteJid,
+        { text: texto, ...extra },
+        { quoted: m }
+    )
+}
+
+function obtenerTextoMensaje(m) {
+    return (
+        m.text ||
+        m.body ||
+        m.message?.conversation ||
+        m.message?.extendedTextMessage?.text ||
+        m.message?.imageMessage?.caption ||
+        m.message?.videoMessage?.caption ||
+        ''
+    ).trim()
+}
+
+function obtenerComando(m) {
+    return obtenerTextoMensaje(m)
+        .split(/\s+/)[0]
+        .replace(/^[.!/#]+/, '')
+        .toLowerCase()
+}
+
+function obtenerContenido(m) {
+    const texto = obtenerTextoMensaje(m)
+    return texto.replace(/^\S+\s*/, '').trim()
+}
+
+function obtenerContexto(m) {
+    return (
+        m.message?.extendedTextMessage?.contextInfo ||
+        m.message?.imageMessage?.contextInfo ||
+        m.message?.videoMessage?.contextInfo ||
+        m.message?.documentMessage?.contextInfo ||
+        {}
+    )
+}
+
 function obtenerUsuario(m) {
+    const contexto = obtenerContexto(m)
+
     return (
         m.mentionedJid?.[0] ||
         m.quoted?.sender ||
         m.quoted?.participant ||
-        m.message?.extendedTextMessage?.contextInfo?.participant ||
+        contexto.participant ||
         null
     )
+}
+
+function obtenerImagenActual(m) {
+    const message = m.message || {}
+
+    return (
+        message.imageMessage ||
+        message.viewOnceMessage?.message?.imageMessage ||
+        message.viewOnceMessageV2?.message?.imageMessage ||
+        null
+    )
+}
+
+function obtenerImagenCitada(m) {
+    const citado =
+        m.quoted?.message ||
+        obtenerContexto(m).quotedMessage
+
+    if (!citado) return null
+
+    return (
+        citado.imageMessage ||
+        citado.viewOnceMessage?.message?.imageMessage ||
+        citado.viewOnceMessageV2?.message?.imageMessage ||
+        null
+    )
+}
+
+async function descargarImagen(sock, m) {
+    const imagenActual = obtenerImagenActual(m)
+    const imagenCitada = obtenerImagenCitada(m)
+
+    let mensaje
+
+    if (imagenActual) {
+        mensaje = m
+    } else if (imagenCitada) {
+        const contexto = obtenerContexto(m)
+
+        mensaje = {
+            key: {
+                remoteJid: m.chat || m.key?.remoteJid,
+                participant: contexto.participant,
+                id: contexto.stanzaId,
+                fromMe: false
+            },
+            message: {
+                imageMessage: imagenCitada
+            }
+        }
+    } else {
+        return null
+    }
+
+    try {
+        let buffer
+
+        if (imagenActual && typeof m.download === 'function') {
+            buffer = await m.download()
+        }
+
+        if (!buffer && !imagenActual && typeof m.quoted?.download === 'function') {
+            buffer = await m.quoted.download()
+        }
+
+        if (!buffer) {
+            buffer = await downloadMediaMessage(
+                mensaje,
+                'buffer',
+                {},
+                {
+                    logger: sock.logger,
+                    reuploadRequest: sock.updateMediaMessage
+                }
+            )
+        }
+
+        if (!buffer) return null
+
+        const media = imagenActual || imagenCitada
+
+        return {
+            data: Buffer.from(buffer).toString('base64'),
+            mimetype: media.mimetype || 'image/jpeg'
+        }
+    } catch (error) {
+        console.error('[PEPE VENTAS] Error descargando imagen:', error)
+        return null
+    }
 }
 
 async function esAdmin(sock, chat, sender) {
     try {
         const metadata = await sock.groupMetadata(chat)
+
         const participante = metadata.participants.find(
             p => (p.id || p.jid) === sender
         )
@@ -102,72 +235,33 @@ function tienePermiso(grupo, sender) {
     )
 }
 
-function obtenerTexto(m, args = []) {
-    const texto = (
-        m.text ||
-        m.body ||
-        m.message?.conversation ||
-        m.message?.extendedTextMessage?.text ||
-        args.join(' ')
-    ).trim()
-
-    return texto.replace(/^\S+\s*/, '').trim()
-}
-
-function obtenerMensajeCitado(m) {
-    return (
-        m.quoted?.message ||
-        m.message?.extendedTextMessage?.contextInfo?.quotedMessage ||
-        null
-    )
-}
-
-function esImagenCitada(m) {
-    const citado = obtenerMensajeCitado(m)
-
-    return Boolean(
-        citado?.imageMessage ||
-        m.quoted?.mimetype?.startsWith('image/')
-    )
-}
-
-async function descargarImagen(m) {
-    if (!m.quoted) return null
-
-    if (typeof m.quoted.download === 'function') {
-        const buffer = await m.quoted.download()
-
-        if (buffer) {
-            return {
-                data: Buffer.from(buffer).toString('base64'),
-                mimetype: m.quoted.mimetype || 'image/jpeg'
-            }
-        }
-    }
-
-    return null
-}
-
-async function enviarTextoEImagenes(sock, chat, apartado) {
+async function mostrarApartado(sock, m, apartado) {
     if (apartado.texto) {
-        await sock.sendMessage(chat, {
-            text: apartado.texto
-        })
+        await sock.sendMessage(
+            m.chat,
+            { text: apartado.texto },
+            { quoted: m }
+        )
     }
 
     for (const imagen of apartado.imagenes) {
         try {
-            await sock.sendMessage(chat, {
-                image: Buffer.from(imagen.data, 'base64'),
-                mimetype: imagen.mimetype || 'image/jpeg'
-            })
-        } catch {}
+            await sock.sendMessage(
+                m.chat,
+                {
+                    image: Buffer.from(imagen.data, 'base64'),
+                    mimetype: imagen.mimetype || 'image/jpeg'
+                },
+                { quoted: m }
+            )
+        } catch (error) {
+            console.error('[PEPE VENTAS] Error enviando imagen:', error)
+        }
     }
 
     if (!apartado.texto && apartado.imagenes.length === 0) {
-        await sock.sendMessage(chat, {
-            text: '> ⚠️ Todavía no hay información guardada.'
-        })
+        await responder(sock, m,
+            '> ⚠️ Todavía no hay información guardada.')
     }
 }
 
@@ -177,42 +271,28 @@ handler.run = async (sock, m, args = []) => {
 
     if (!chat?.endsWith('@g.us') || !sender) return
 
-    const mensaje = (
-        m.text ||
-        m.body ||
-        m.message?.conversation ||
-        m.message?.extendedTextMessage?.text ||
-        ''
-    ).trim()
-
-    const comando = mensaje
-        .split(/\s+/)[0]
-        .replace(/^[.!/#]+/, '')
-        .toLowerCase()
+    const comando = obtenerComando(m)
 
     const db = leerDB()
     const grupo = obtenerGrupo(db, chat)
 
-    // Sin vendedor principal
+    // SIN VENDEDOR PRINCIPAL
     if (!grupo.principal) {
         if (comando === 'ventas') {
             await reaccion(sock, m, '⚠️')
-            return m.reply(
-                '> ⚠️ Este grupo aún no tiene vendedor principal.\n> Un administrador debe configurarlo con .setventas'
-            )
+
+            return responder(sock, m,
+                '> ⚠️ Este grupo aún no tiene vendedor principal.\n> Un administrador debe configurarlo con .setventas')
         }
 
-        if (
-            comando !== 'setventas' &&
-            comando !== 'ventashelp'
-        ) return
+        if (comando !== 'setventas' && comando !== 'ventashelp') return
     }
 
     // AYUDA
     if (comando === 'ventashelp') {
         await reaccion(sock, m, '🐸')
 
-        return m.reply(
+        return responder(sock, m,
 `> 🐸 *SISTEMA DE VENTAS*
 
 > .setventas <texto>
@@ -231,52 +311,52 @@ handler.run = async (sock, m, args = []) => {
 > .deladd @usuario
 > .vendedores
 
-> Para agregar imágenes, responde a una imagen con el comando correspondiente.`
-        )
+> Para agregar imágenes, responde a ellas con el comando.
+> También puedes enviar el comando en la descripción de la imagen.`)
     }
 
-    // CREAR SISTEMA Y VENDEDOR PRINCIPAL
+    // CONFIGURAR VENDEDOR PRINCIPAL
     if (comando === 'setventas' && !grupo.principal) {
         if (!(await esAdmin(sock, chat, sender))) {
             await reaccion(sock, m, '❌')
-            return m.reply(
-                '> ❌ Solo los administradores pueden crear el sistema de ventas.'
-            )
+            return responder(sock, m,
+                '> ❌ Solo los administradores pueden crear el sistema de ventas.')
         }
 
-        const contenido = obtenerTexto(m, args)
+        const contenido = obtenerContenido(m)
+        const hayImagen = Boolean(
+            obtenerImagenActual(m) || obtenerImagenCitada(m)
+        )
+
         let imagen = null
 
-        if (esImagenCitada(m)) {
-            try {
-                imagen = await descargarImagen(m)
-            } catch {}
+        if (hayImagen) {
+            imagen = await descargarImagen(sock, m)
+
+            if (!imagen) {
+                await reaccion(sock, m, '❌')
+                return responder(sock, m,
+                    '> ❌ No pude descargar la imagen.')
+            }
         }
 
         if (!contenido && !imagen) {
             await reaccion(sock, m, '❌')
-            return m.reply(
-                '> Escribe el texto o responde a una imagen.'
-            )
+            return responder(sock, m,
+                '> Escribe un texto o manda una imagen con el comando.')
         }
 
         grupo.principal = sender
 
-        if (contenido) {
-            grupo.textos.ventas.texto = contenido
-        }
-
-        if (imagen) {
-            grupo.textos.ventas.imagenes.push(imagen)
-        }
+        if (contenido) grupo.textos.ventas.texto = contenido
+        if (imagen) grupo.textos.ventas.imagenes.push(imagen)
 
         guardarDB(db)
         await reaccion(sock, m, '✅')
 
-        return m.reply(
-            `> ✅ Sistema de ventas configurado.\n> 👑 Vendedor principal: @${sender.split('@')[0]}`,
-            { mentions: [sender] }
-        )
+        return responder(sock, m,
+            `> ✅ Sistema configurado.\n> 👑 Vendedor principal: @${sender.split('@')[0]}`,
+            { mentions: [sender] })
     }
 
     if (!grupo.principal) return
@@ -285,19 +365,22 @@ handler.run = async (sock, m, args = []) => {
     if (comando === 'addventa') {
         if (sender !== grupo.principal) {
             await reaccion(sock, m, '❌')
-            return m.reply('> ❌ Solo el vendedor principal puede agregar vendedores.')
+            return responder(sock, m,
+                '> ❌ Solo el vendedor principal puede agregar vendedores.')
         }
 
         const usuario = obtenerUsuario(m)
 
         if (!usuario) {
             await reaccion(sock, m, '❌')
-            return m.reply('> Menciona o responde al mensaje del usuario.')
+            return responder(sock, m,
+                '> Menciona o responde al mensaje del usuario.')
         }
 
         if (usuario === grupo.principal || grupo.vendedores.includes(usuario)) {
             await reaccion(sock, m, '⚠️')
-            return m.reply('> ⚠️ Ese usuario ya está registrado.')
+            return responder(sock, m,
+                '> ⚠️ Ese usuario ya está registrado.')
         }
 
         grupo.vendedores.push(usuario)
@@ -305,34 +388,37 @@ handler.run = async (sock, m, args = []) => {
 
         await reaccion(sock, m, '✅')
 
-        return m.reply(
+        return responder(sock, m,
             `> ✅ Vendedor agregado: @${usuario.split('@')[0]}`,
-            { mentions: [usuario] }
-        )
+            { mentions: [usuario] })
     }
 
-    // ELIMINAR VENDEDOR
+    // QUITAR VENDEDOR
     if (comando === 'deladd') {
         if (sender !== grupo.principal) {
             await reaccion(sock, m, '❌')
-            return m.reply('> ❌ Solo el vendedor principal puede quitar vendedores.')
+            return responder(sock, m,
+                '> ❌ Solo el vendedor principal puede quitar vendedores.')
         }
 
         const usuario = obtenerUsuario(m)
 
         if (!usuario) {
             await reaccion(sock, m, '❌')
-            return m.reply('> Menciona o responde al vendedor.')
+            return responder(sock, m,
+                '> Menciona o responde al vendedor.')
         }
 
         if (usuario === grupo.principal) {
             await reaccion(sock, m, '❌')
-            return m.reply('> ❌ No puedes eliminar al vendedor principal.')
+            return responder(sock, m,
+                '> ❌ No puedes eliminar al vendedor principal.')
         }
 
         if (!grupo.vendedores.includes(usuario)) {
             await reaccion(sock, m, '⚠️')
-            return m.reply('> Ese usuario no está registrado.')
+            return responder(sock, m,
+                '> ⚠️ Ese usuario no está registrado.')
         }
 
         grupo.vendedores = grupo.vendedores.filter(v => v !== usuario)
@@ -340,10 +426,9 @@ handler.run = async (sock, m, args = []) => {
 
         await reaccion(sock, m, '✅')
 
-        return m.reply(
+        return responder(sock, m,
             `> ✅ Vendedor eliminado: @${usuario.split('@')[0]}`,
-            { mentions: [usuario] }
-        )
+            { mentions: [usuario] })
     }
 
     // LISTA DE VENDEDORES
@@ -357,10 +442,9 @@ handler.run = async (sock, m, args = []) => {
 
         await reaccion(sock, m, '✅')
 
-        return m.reply(
+        return responder(sock, m,
             `🐸 *VENDEDORES DEL GRUPO*\n\n${lista.join('\n')}`,
-            { mentions: [grupo.principal, ...grupo.vendedores] }
-        )
+            { mentions: [grupo.principal, ...grupo.vendedores] })
     }
 
     const guardar = {
@@ -369,11 +453,7 @@ handler.run = async (sock, m, args = []) => {
         setplataformas: 'plataformas'
     }
 
-    const mostrar = [
-        'ventas',
-        'diamantes',
-        'plataformas'
-    ]
+    const mostrar = ['ventas', 'diamantes', 'plataformas']
 
     const eliminar = {
         delventas: 'ventas',
@@ -385,33 +465,41 @@ handler.run = async (sock, m, args = []) => {
     if (guardar[comando]) {
         if (!tienePermiso(grupo, sender)) {
             await reaccion(sock, m, '❌')
-            return m.reply(
-                '> ❌ Solo el vendedor principal o sus vendedores pueden editar.'
-            )
+            return responder(sock, m,
+                '> ❌ Solo el vendedor principal o sus vendedores pueden editar.')
         }
 
         const tipo = guardar[comando]
-        const contenido = obtenerTexto(m, args)
+        const contenido = obtenerContenido(m)
+
+        const hayImagen = Boolean(
+            obtenerImagenActual(m) || obtenerImagenCitada(m)
+        )
 
         let imagen = null
 
-        if (esImagenCitada(m)) {
-            try {
-                imagen = await descargarImagen(m)
-            } catch {}
+        if (hayImagen) {
+            imagen = await descargarImagen(sock, m)
+
+            if (!imagen) {
+                await reaccion(sock, m, '❌')
+                return responder(sock, m,
+                    '> ❌ No pude descargar la imagen. Intenta nuevamente.')
+            }
         }
 
         if (!contenido && !imagen) {
             await reaccion(sock, m, '❌')
-            return m.reply(
-                '> Escribe un texto o responde a una imagen para agregarla.'
-            )
+            return responder(sock, m,
+                '> Escribe un texto o manda una imagen con el comando.')
         }
 
+        // Solo reemplaza el texto si se escribió uno nuevo.
         if (contenido) {
             grupo.textos[tipo].texto = contenido
         }
 
+        // Las imágenes se acumulan.
         if (imagen) {
             grupo.textos[tipo].imagenes.push(imagen)
         }
@@ -419,29 +507,23 @@ handler.run = async (sock, m, args = []) => {
         guardarDB(db)
         await reaccion(sock, m, '✅')
 
-        return m.reply(
-            `> ✅ Información de ${tipo} guardada.\n> 🖼️ Imágenes: ${grupo.textos[tipo].imagenes.length}`
-        )
+        return responder(sock, m,
+            `> ✅ ${tipo} actualizado.\n> 📝 Texto: ${grupo.textos[tipo].texto ? 'Guardado' : 'Sin texto'}\n> 🖼️ Imágenes guardadas: ${grupo.textos[tipo].imagenes.length}`)
     }
 
-    // MOSTRAR TEXTO E IMÁGENES
+    // MOSTRAR INFORMACIÓN
     if (mostrar.includes(comando)) {
         await reaccion(sock, m, '🔎')
 
-        return enviarTextoEImagenes(
-            sock,
-            chat,
-            grupo.textos[comando]
-        )
+        return mostrarApartado(sock, m, grupo.textos[comando])
     }
 
-    // ELIMINAR TEXTO E IMÁGENES
+    // ELIMINAR INFORMACIÓN E IMÁGENES
     if (eliminar[comando]) {
         if (!tienePermiso(grupo, sender)) {
             await reaccion(sock, m, '❌')
-            return m.reply(
-                '> ❌ Solo el vendedor principal o sus vendedores pueden eliminar.'
-            )
+            return responder(sock, m,
+                '> ❌ Solo el vendedor principal o sus vendedores pueden eliminar.')
         }
 
         const tipo = eliminar[comando]
@@ -454,9 +536,8 @@ handler.run = async (sock, m, args = []) => {
         guardarDB(db)
         await reaccion(sock, m, '🗑️')
 
-        return m.reply(
-            `> ✅ Información e imágenes de ${tipo} eliminadas.`
-        )
+        return responder(sock, m,
+            `> ✅ Información e imágenes de ${tipo} eliminadas.`)
     }
 }
 
