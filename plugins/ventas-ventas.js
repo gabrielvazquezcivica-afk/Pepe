@@ -235,34 +235,37 @@ function tienePermiso(grupo, sender) {
     )
 }
 
+
 async function mostrarApartado(sock, m, apartado) {
-    if (apartado.texto) {
-        await sock.sendMessage(
-            m.chat,
+    const chat = m.chat || m.key?.remoteJid
+
+    if (!apartado.texto && apartado.imagenes.length === 0) {
+        return responder(
+            sock,
+            m,
+            '> ⚠️ Todavía no hay información guardada.'
+        )
+    }
+
+    if (apartado.imagenes.length === 0) {
+        return sock.sendMessage(
+            chat,
             { text: apartado.texto },
             { quoted: m }
         )
     }
 
-    for (const imagen of apartado.imagenes) {
-        try {
-            await sock.sendMessage(
-                m.chat,
-                {
-                    image: Buffer.from(imagen.data, 'base64'),
-                    mimetype: imagen.mimetype || 'image/jpeg'
-                },
-                { quoted: m }
-            )
-        } catch (error) {
-            console.error('[PEPE VENTAS] Error enviando imagen:', error)
-        }
-    }
+    const imagenes = apartado.imagenes.map((imagen, i) => ({
+        image: Buffer.from(imagen.data, 'base64'),
+        mimetype: imagen.mimetype || 'image/jpeg',
+        caption: i === 0 ? apartado.texto : ''
+    }))
 
-    if (!apartado.texto && apartado.imagenes.length === 0) {
-        await responder(sock, m,
-            '> ⚠️ Todavía no hay información guardada.')
-    }
+    return sock.sendAlbumMessage(
+        chat,
+        imagenes,
+        { quoted: m }
+    )
 }
 
 handler.run = async (sock, m, args = []) => {
