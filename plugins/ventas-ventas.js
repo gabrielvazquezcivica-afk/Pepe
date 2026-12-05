@@ -1,3 +1,4 @@
+
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -16,11 +17,9 @@ const CATALOGOS = {
     setventas: 'ventas',
     ventas: 'ventas',
     delventas: 'ventas',
-
     setdiamantes: 'diamantes',
     diamantes: 'diamantes',
     deldiamantes: 'diamantes',
-
     setplataformas: 'plataformas',
     plataformas: 'plataformas',
     delplataformas: 'plataformas'
@@ -364,9 +363,7 @@ function obtenerMencion(m, args = []) {
 async function obtenerImagen(m, sock) {
     const mensaje = obtenerMensajeReal(m)
 
-    const tieneImagen = Boolean(mensaje.imageMessage)
-
-    if (tieneImagen) {
+    if (mensaje.imageMessage) {
         try {
             return await downloadMediaMessage(
                 m,
@@ -564,16 +561,6 @@ async function guardarCatalogo(sock, m, grupo, nombre, contenido, imagen) {
     return true
 }
 
-function obtenerNombreApartado(nombre) {
-    const nombres = {
-        ventas: 'ventas',
-        diamantes: 'diamantes',
-        plataformas: 'plataformas'
-    }
-
-    return nombres[nombre] || nombre
-}
-
 handler.run = async (sock, m, args = []) => {
     const chat = obtenerChat(m)
     const usuario = obtenerRemitente(m)
@@ -586,7 +573,6 @@ handler.run = async (sock, m, args = []) => {
 
     const db = cargarDB()
     const grupo = obtenerGrupo(db, chat)
-
     const nombre = CATALOGOS[comando]
 
     if (['ventas', 'diamantes', 'plataformas'].includes(comando)) {
@@ -595,19 +581,17 @@ handler.run = async (sock, m, args = []) => {
         await mostrarApartado(
             sock,
             m,
-            obtenerNombreApartado(nombre),
+            nombre,
             grupo.textos[nombre]
         )
 
         return
     }
 
-    if (comando.startsWith('set')) {
+    if (['setventas', 'setdiamantes', 'setplataformas'].includes(comando)) {
         const contenido = obtenerContenido(m, args, comando)
-
         const autorizado = esVendedor(grupo, usuario)
 
-        // Si todavía no existe vendedor principal, solo un administrador puede convertirse en el primero.
         if (!grupo.principal && !autorizado) {
             const admin = await esAdmin(sock, chat, usuario)
 
@@ -617,7 +601,6 @@ handler.run = async (sock, m, args = []) => {
             }
         }
 
-        // Los administradores pierden sus permisos de edición cuando ya existe un principal.
         if (grupo.principal && !autorizado) {
             await reaccionar(sock, m, '❌')
             return
@@ -634,7 +617,6 @@ handler.run = async (sock, m, args = []) => {
             return
         }
 
-        // El primer administrador que configura un catálogo se convierte en el vendedor principal.
         if (!grupo.principal) {
             grupo.principal = usuario
         }
@@ -658,14 +640,13 @@ handler.run = async (sock, m, args = []) => {
             sock,
             m,
             `> ✅ Se actualizó correctamente el apartado de *${nombre}*.\n\n` +
-            `> 👑 Vendedor principal: @${grupo.principal.split('@')[0]}`,
+            `> 👑 Vendedor principal: @${grupo.principal.split('@')[0]}`
         )
 
         return
     }
 
-    if (comando.startsWith('del')) {
-        // Solo el principal o los vendedores autorizados pueden eliminar información.
+    if (['delventas', 'deldiamantes', 'delplataformas'].includes(comando)) {
         if (!esVendedor(grupo, usuario)) {
             await reaccionar(sock, m, '❌')
             return
@@ -690,7 +671,6 @@ handler.run = async (sock, m, args = []) => {
     }
 
     if (comando === 'addventa' || comando === 'deladd') {
-        // Únicamente el vendedor principal puede administrar la lista de vendedores.
         if (!grupo.principal || !esMismoUsuario(grupo.principal, usuario)) {
             await reaccionar(sock, m, '❌')
             return
@@ -798,26 +778,26 @@ handler.run = async (sock, m, args = []) => {
             `> .ventas\n` +
             `> .diamantes\n` +
             `> .plataformas\n\n` +
-
             `✏️ *Editar catálogos*\n` +
             `> .setventas texto\n` +
             `> .setdiamantes texto\n` +
             `> .setplataformas texto\n\n` +
-
             `🖼️ *Agregar imágenes*\n` +
             `> Responde a una imagen con .setventas\n` +
             `> Responde a una imagen con .setdiamantes\n` +
             `> Responde a una imagen con .setplataformas\n\n` +
-
             `🗑️ *Eliminar catálogos*\n` +
             `> .delventas\n` +
             `> .deldiamantes\n` +
             `> .delplataformas\n\n` +
-
             `👥 *Administrar vendedores*\n` +
             `> .addventa @usuario\n` +
             `> .deladd @usuario\n` +
-            `> .vendedores`
+            `> .vendedores\n\n` +
+            `👑 *IMPORTANTE*\n` +
+            `> El primer administrador que configure un catálogo se convierte en vendedor principal.\n` +
+            `> Desde ese momento, los demás administradores no podrán editar ni eliminar información, a menos que el principal los agregue como vendedores.\n` +
+            `> Los vendedores autorizados conservan sus permisos aunque dejen de ser administradores.`
         )
     }
 }
