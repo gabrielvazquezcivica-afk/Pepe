@@ -134,7 +134,24 @@ function obtenerTextoMensaje(m) {
     ).trim()
 }
 
-// Obtener contenido del comando
+// Obtener comando
+function obtenerComando(m, args = []) {
+    const texto = obtenerTextoMensaje(m)
+
+    const primerTexto = texto.split(/\s+/)[0] || ''
+    const primerArg = String(args[0] || '')
+
+    return String(
+        m.command ||
+        m.cmd ||
+        primerTexto ||
+        primerArg
+    )
+        .replace(/^[.!/#]/, '')
+        .toLowerCase()
+}
+
+// Obtener contenido
 function obtenerContenido(m, args = []) {
     const texto = obtenerTextoMensaje(m)
 
@@ -145,7 +162,11 @@ function obtenerContenido(m, args = []) {
             .trim()
     }
 
-    return args.join(' ').trim()
+    if (args.length) {
+        return args.join(' ').trim()
+    }
+
+    return ''
 }
 
 // Obtener imagen actual
@@ -321,7 +342,11 @@ async function mostrarApartado(sock, m, apartado, titulo) {
     const texto = apartado.texto || ''
 
     if (!texto && !imagenes.length) {
-        return responder(sock, m, '> ⚠️ Todavía no hay información guardada.')
+        return responder(
+            sock,
+            m,
+            `> ⚠️ Todavía no hay información guardada en ${titulo}.`
+        )
     }
 
     if (!imagenes.length) {
@@ -362,7 +387,9 @@ async function mostrarApartado(sock, m, apartado, titulo) {
 
             const media = await prepareWAMessageMedia(
                 { image: buffer },
-                { upload: sock.waUploadToServer }
+                {
+                    upload: sock.waUploadToServer
+                }
             )
 
             if (!media?.imageMessage) continue
@@ -374,7 +401,9 @@ async function mostrarApartado(sock, m, apartado, titulo) {
                     ...media
                 },
                 body: {
-                    text: `💚 ${titulo}\n\n🖼️ Imagen: ${i + 1}/${imagenes.length}`
+                    text:
+                        `💚 ${titulo}\n\n` +
+                        `🖼️ Imagen: ${i + 1}/${imagenes.length}`
                 },
                 footer: {
                     text: '🐸 PEPE BOT'
@@ -500,13 +529,7 @@ handler.run = async (sock, m, args = []) => {
 
     if (!chat || !chat.endsWith('@g.us')) return
 
-    const texto = obtenerTextoMensaje(m)
-    const comando = texto
-        .split(/\s+/)[0]
-        ?.replace(/^[.!/#]/, '')
-        .toLowerCase()
-
-    if (!comando) return
+    const comando = obtenerComando(m, args)
 
     const comandosPermitidos = [
         'setventas',
@@ -529,6 +552,7 @@ handler.run = async (sock, m, args = []) => {
     const db = cargarDB()
     const grupo = obtenerGrupo(db, chat)
 
+    // Ayuda
     if (comando === 'ventashelp') {
         return responder(
             sock,
@@ -550,37 +574,11 @@ handler.run = async (sock, m, args = []) => {
             '• .addventa @usuario\n' +
             '• .deladd @usuario\n' +
             '• .vendedores\n\n' +
-            '🖼️ Envía imágenes con el comando o responde a una imagen para agregarla.'
+            '🖼️ Envía imágenes con el comando o responde a una imagen para agregarlas.'
         )
     }
 
-    if (!grupo.principal) {
-        if (comando === 'ventas') {
-            return responder(sock, m, '> ⚠️ Este grupo todavía no tiene un vendedor principal.')
-        }
-
-        if (comando !== 'setventas') return
-
-        const admin = await esAdmin(sock, chat, usuario)
-
-        if (!admin) {
-            return responder(sock, m, '> ⚠️ Solo los administradores pueden configurar el vendedor principal.')
-        }
-
-        grupo.principal = usuario
-        guardarDB(db)
-
-        return guardarApartado(
-            sock,
-            m,
-            grupo,
-            'ventas',
-            'VENTAS',
-            args,
-            db
-        )
-    }
-
+    // Consultar catálogos
     const mostrar = {
         ventas: 'ventas',
         diamantes: 'diamantes',
@@ -601,17 +599,13 @@ handler.run = async (sock, m, args = []) => {
             await reaccion(sock, m, '✅')
         } catch (error) {
             console.error('[PEPE VENTAS]', error)
-
             await reaccion(sock, m, '❌')
-
-            await responder(sock, m, '> ❌ No se pudo mostrar el catálogo.')
         }
 
         return
     }
 
-    if (!esVendedor(grupo, usuario)) return
-
+    // Configurar catálogos
     const configuraciones = {
         setventas: ['ventas', 'VENTAS'],
         setdiamantes: ['diamantes', 'DIAMANTES'],
@@ -620,6 +614,25 @@ handler.run = async (sock, m, args = []) => {
 
     if (configuraciones[comando]) {
         const [tipo, titulo] = configuraciones[comando]
+
+        const autorizado = esVendedor(grupo, usuario)
+        const admin = await esAdmin(sock, chat, usuario)
+
+        if (!autorizado && !admin) {
+            await reaccion(sock, m, '❌')
+            return
+        }
+
+        // Registrar primer vendedor principal
+        if (!grupo.principal) {
+            if (!admin) {
+                await reaccion(sock, m, '❌')
+                return
+            }
+
+            grupo.principal = usuario
+            guardarDB(db)
+        }
 
         await reaccion(sock, m, '🔎')
 
@@ -635,13 +648,12 @@ handler.run = async (sock, m, args = []) => {
             )
         } catch (error) {
             console.error('[PEPE VENTAS]', error)
-
             await reaccion(sock, m, '❌')
-
-            return responder(sock, m, '> ❌ No se pudo guardar la información.')
+            return
         }
     }
 
+    // Eliminar catálogos
     const eliminaciones = {
         delventas: ['ventas', 'VENTAS'],
         deldiamantes: ['diamantes', 'DIAMANTES'],
@@ -649,6 +661,11 @@ handler.run = async (sock, m, args = []) => {
     }
 
     if (eliminaciones[comando]) {
+        if (!esVendedor(grupo, usuario)) {
+            await reaccion(sock, m, '❌')
+            return
+        }
+
         const [tipo, titulo] = eliminaciones[comando]
 
         grupo.textos[tipo] = crearApartado()
@@ -663,9 +680,11 @@ handler.run = async (sock, m, args = []) => {
         )
     }
 
+    // Agregar vendedor
     if (comando === 'addventa') {
         if (!esPrincipal(grupo, usuario)) {
-            return responder(sock, m, '> ⚠️ Solo el vendedor principal puede agregar vendedores.')
+            await reaccion(sock, m, '❌')
+            return
         }
 
         const objetivo = obtenerObjetivo(m)
@@ -690,9 +709,11 @@ handler.run = async (sock, m, args = []) => {
         return responder(sock, m, '> ✅ Vendedor agregado correctamente.')
     }
 
+    // Eliminar vendedor
     if (comando === 'deladd') {
         if (!esPrincipal(grupo, usuario)) {
-            return responder(sock, m, '> ⚠️ Solo el vendedor principal puede eliminar vendedores.')
+            await reaccion(sock, m, '❌')
+            return
         }
 
         const objetivo = obtenerObjetivo(m)
@@ -722,7 +743,12 @@ handler.run = async (sock, m, args = []) => {
         return responder(sock, m, '> ✅ Vendedor eliminado correctamente.')
     }
 
+    // Mostrar vendedores
     if (comando === 'vendedores') {
+        if (!grupo.principal) {
+            return responder(sock, m, '> ⚠️ Todavía no hay un vendedor principal configurado.')
+        }
+
         const lista = [
             `👑 Principal: ${grupo.principal}`,
             '',
