@@ -51,21 +51,29 @@ function mencionar(id) {
     return `@${numero(id)}`
 }
 
-function extraerTexto(m, comando, args) {
-    const texto = m.text ||
-        m.body ||
-        m.message?.conversation ||
-        m.message?.extendedTextMessage?.text ||
-        ''
+function obtenerUsuario(m) {
+    const mencionado = m.mentionedJid?.[0]
+    if (mencionado) return mencionado
 
-    if (texto) {
-        const primeraPalabra = texto.trim().split(/\s+/)[0]
-        if (primeraPalabra.replace(/^[.!/#]/, '').toLowerCase() === comando) {
-            return texto.trim().replace(/^\S+\s*/, '').trim()
-        }
-    }
+    return (
+        m.quoted?.sender ||
+        m.quoted?.participant ||
+        m.message?.extendedTextMessage?.contextInfo?.participant ||
+        m.message?.imageMessage?.contextInfo?.participant ||
+        m.message?.videoMessage?.contextInfo?.participant ||
+        null
+    )
+}
 
-    return args.join(' ').trim()
+async function esAdmin(sock, chat, sender) {
+    const metadata = await sock.groupMetadata(chat)
+
+    const participante = metadata.participants.find(p =>
+        (p.id || p.jid) === sender
+    )
+
+    return participante?.admin === 'admin' ||
+        participante?.admin === 'superadmin'
 }
 
 function tienePermiso(grupo, sender) {
@@ -76,7 +84,7 @@ function tienePermiso(grupo, sender) {
 function avisoPermisos() {
     return `❌ *ACCESO DENEGADO*
 
-Solamente el vendedor principal o los vendedores autorizados con .addventa pueden editar o borrar la información de ventas.`
+Solamente el vendedor principal o los vendedores autorizados con .addventa pueden editar o borrar la información.`
 }
 
 function avisoPrincipal(grupo) {
@@ -85,6 +93,26 @@ function avisoPrincipal(grupo) {
 Solamente el vendedor principal puede administrar los vendedores.
 
 👑 Vendedor principal: ${mencionar(grupo.principal)}`
+}
+
+function extraerTexto(m, comando, args) {
+    const texto = m.text ||
+        m.body ||
+        m.message?.conversation ||
+        m.message?.extendedTextMessage?.text ||
+        ''
+
+    if (texto) {
+        const primeraPalabra = texto.trim().split(/\s+/)[0]
+
+        if (
+            primeraPalabra.replace(/^[.!/#]/, '').toLowerCase() === comando
+        ) {
+            return texto.trim().replace(/^\S+\s*/, '').trim()
+        }
+    }
+
+    return args.join(' ').trim()
 }
 
 handler.run = async (sock, m, args = []) => {
@@ -138,37 +166,36 @@ handler.run = async (sock, m, args = []) => {
 *VENDEDORES*
 .addventa @usuario
 .deladd @usuario
-.vendedores
-
-👑 El vendedor principal administra los permisos.
-💚 Los vendedores autorizados pueden editar los textos.`
+.vendedores`
         )
     }
 
-    // Registrar al vendedor principal
+    // Crear sistema y registrar vendedor principal
     if (comando === 'setventas' && !grupo.principal) {
-        let admin = false
+        let admin
 
         try {
-            const metadata = await sock.groupMetadata(chat)
-            const participante = metadata.participants.find(p =>
-                (p.id || p.jid) === sender
-            )
-
-            admin = participante?.admin === 'admin' ||
-                participante?.admin === 'superadmin'
+            admin = await esAdmin(sock, chat, sender)
         } catch {
-            return m.reply('❌ No pude verificar si eres administrador.')
+            return m.reply('❌ No pude comprobar los permisos del grupo.')
         }
 
         if (!admin) {
-            return m.reply('❌ Un administrador debe configurar primero el sistema con .setventas.')
+            return m.reply(
+                `❌ *NO TIENES PERMISO*
+
+Solamente los administradores del grupo pueden crear el sistema de ventas.
+
+👮 Solicita a un administrador que configure el sistema.`
+            )
         }
 
         const texto = extraerTexto(m, comando, args)
 
         if (!texto) {
-            return m.reply('⚠️ Escribe la información después de .setventas.')
+            return m.reply(
+                `⚠️ Escribe la información después de .setventas.\n\nEjemplo:\n.setventas Aquí está nuestra lista de ventas.`
+            )
         }
 
         grupo.principal = sender
@@ -177,14 +204,20 @@ handler.run = async (sock, m, args = []) => {
         guardarDB(db)
 
         return m.reply(
-            `👑 *VENDEDOR PRINCIPAL CONFIGURADO*
+            `🐸💚 *SISTEMA DE VENTAS ACTIVADO*
 
-🐸 El sistema de ventas ya está activo.
+👑 *VENDEDOR PRINCIPAL:*
+${mencionar(sender)}
 
-👤 Principal: ${mencionar(sender)}
+✅ Sistema creado correctamente.
 
-✅ Ya puedes agregar vendedores con:
-.addventa @usuario`,
+🔐 El vendedor principal puede:
+• Editar los textos.
+• Borrar los textos.
+• Agregar vendedores.
+• Eliminar vendedores.
+
+💚 Los vendedores autorizados también pueden editar y borrar la información.`,
             null,
             { mentions: [sender] }
         )
@@ -193,7 +226,7 @@ handler.run = async (sock, m, args = []) => {
     // Agregar vendedor
     if (comando === 'addventa') {
         if (!grupo.principal) {
-            return m.reply('❌ Primero configura el sistema con .setventas.')
+            return m.reply('❌ Primero un administrador debe configurar el sistema con .setventas.')
         }
 
         if (sender !== grupo.principal) {
@@ -202,10 +235,10 @@ handler.run = async (sock, m, args = []) => {
             })
         }
 
-        const usuario = m.mentionedJid?.[0]
+        const usuario = obtenerUsuario(m)
 
         if (!usuario) {
-            return m.reply('⚠️ Menciona al vendedor que quieres autorizar.')
+            return m.reply('⚠️ Menciona o responde al mensaje de la persona que quieres agregar.')
         }
 
         if (usuario === grupo.principal) {
@@ -222,7 +255,7 @@ handler.run = async (sock, m, args = []) => {
         return m.reply(
             `✅ *VENDEDOR AGREGADO*
 
-👤 ${mencionar(usuario)}
+👤 Vendedor: ${mencionar(usuario)}
 
 Ahora puede editar y borrar los textos de ventas, diamantes y plataformas de este grupo.`,
             null,
@@ -242,10 +275,10 @@ Ahora puede editar y borrar los textos de ventas, diamantes y plataformas de est
             })
         }
 
-        const usuario = m.mentionedJid?.[0]
+        const usuario = obtenerUsuario(m)
 
         if (!usuario) {
-            return m.reply('⚠️ Menciona al vendedor que quieres quitar.')
+            return m.reply('⚠️ Menciona o responde al mensaje del vendedor que quieres quitar.')
         }
 
         if (usuario === grupo.principal) {
@@ -276,8 +309,7 @@ Ya no puede modificar los textos de este grupo.`,
         }
 
         let texto = `🐸💚 *VENDEDORES DEL GRUPO*\n\n`
-        texto += `👑 *Principal:*\n${mencionar(grupo.principal)}\n\n`
-
+        texto += `👑 *Vendedor principal:*\n${mencionar(grupo.principal)}\n\n`
         texto += `💚 *Vendedores autorizados:*\n`
 
         if (!grupo.vendedores.length) {
@@ -307,10 +339,10 @@ Ya no puede modificar los textos de este grupo.`,
         )
     }
 
-    // Guardar o editar textos
+    // Crear o editar textos
     if (comandosTexto[comando]) {
         if (!grupo.principal) {
-            return m.reply('❌ Primero configura el sistema con .setventas.')
+            return m.reply('❌ Un administrador debe configurar primero el sistema con .setventas.')
         }
 
         if (!tienePermiso(grupo, sender)) {
@@ -322,7 +354,7 @@ Ya no puede modificar los textos de este grupo.`,
 
         if (!texto) {
             return m.reply(
-                `⚠️ Escribe el texto que quieres guardar.\n\nEjemplo:\n.${comando} Aquí va tu información`
+                `⚠️ Escribe el texto que quieres guardar.\n\nEjemplo:\n.${comando} Aquí va tu información.`
             )
         }
 
@@ -332,9 +364,10 @@ Ya no puede modificar los textos de este grupo.`,
         return m.reply(
             `✅ *INFORMACIÓN ACTUALIZADA*
 
-📁 Se guardó el apartado: ${tipo.toUpperCase()}
+📁 Apartado: ${tipo.toUpperCase()}
+👤 Modificado por: ${mencionar(sender)}
 
-👤 Modificado por: ${mencionar(sender)}`,
+🐸 La información se guardó correctamente.`,
             null,
             { mentions: [sender] }
         )
@@ -343,7 +376,7 @@ Ya no puede modificar los textos de este grupo.`,
     // Borrar textos
     if (comandosBorrar[comando]) {
         if (!grupo.principal) {
-            return m.reply('❌ Primero configura el sistema con .setventas.')
+            return m.reply('❌ Todavía no existe un sistema de ventas.')
         }
 
         if (!tienePermiso(grupo, sender)) {
