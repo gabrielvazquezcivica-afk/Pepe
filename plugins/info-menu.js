@@ -233,7 +233,7 @@ handler.run = async (sock, m) => {
     texto += '─── ⋆⋅☆⋅⋆ ──'
 
     const imagen = path.resolve(
-      './assets/file_00000000963081fd88ccfde79ffff923.png'
+      './assets/file_00000000b94881fdb039ea14f58266ad.png'
     )
 
     if (fs.existsSync(imagen)) {
