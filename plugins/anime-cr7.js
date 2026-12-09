@@ -1,6 +1,10 @@
 
 import axios from 'axios'
-import { generateWAMessageFromContent, proto } from '@whiskeysockets/baileys'
+import {
+    proto,
+    generateWAMessageFromContent,
+    prepareWAMessageMedia
+} from '@whiskeysockets/baileys'
 
 const handler = {}
 
@@ -16,28 +20,27 @@ handler.run = async (sock, m) => {
 
         const ronaldo = data[Math.floor(Math.random() * data.length)]
 
+        const media = await prepareWAMessageMedia(
+            { image: { url: ronaldo } },
+            { upload: sock.waUploadToServer }
+        )
+
         const mensaje = generateWAMessageFromContent(
             m.chat,
             {
                 viewOnceMessage: {
                     message: {
                         interactiveMessage: proto.Message.InteractiveMessage.create({
+                            header: {
+                                title: '⚽ CRISTIANO RONALDO',
+                                hasMediaAttachment: true,
+                                imageMessage: media.imageMessage
+                            },
                             body: {
-                                text: '⚽ *CRISTIANO RONALDO* 🐐\n\nAquí tienes una imagen de CR7.'
+                                text: '🐐 *CR7*\n\n⚽ Cristiano Ronaldo'
                             },
                             footer: {
                                 text: '🐸 PEPE BOT'
-                            },
-                            header: {
-                                title: '⚽ CR7',
-                                hasMediaAttachment: true,
-                                imageMessage: await (async () => {
-                                    const media = await sock.prepareMessageMedia(
-                                        { image: { url: ronaldo } },
-                                        { upload: sock.waUploadToServer }
-                                    )
-                                    return media.imageMessage
-                                })()
                             },
                             nativeFlowMessage: {
                                 buttons: [
@@ -54,7 +57,10 @@ handler.run = async (sock, m) => {
                     }
                 }
             },
-            { userJid: sock.user.id, quoted: m }
+            {
+                userJid: sock.user.id,
+                quoted: m
+            }
         )
 
         await sock.relayMessage(m.chat, mensaje.message, {
@@ -64,7 +70,7 @@ handler.run = async (sock, m) => {
     } catch (e) {
         console.error('Error en CR7:', e)
         await sock.sendMessage(m.chat, {
-            text: '> ❌ No se pudieron obtener imágenes de CR7.'
+            text: '> ❌ Error al obtener la imagen de CR7.'
         }, { quoted: m })
     }
 }
