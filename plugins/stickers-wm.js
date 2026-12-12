@@ -7,8 +7,7 @@ import webp from 'node-webpmux'
 
 import {
     downloadContentFromMessage,
-    prepareWAMessageMedia,
-    proto
+    prepareWAMessageMedia
 } from '@whiskeysockets/baileys'
 
 const handler = {}
@@ -23,6 +22,8 @@ function unwrapMessage(message) {
             msg = msg.viewOnceMessage.message
         } else if (msg.viewOnceMessageV2) {
             msg = msg.viewOnceMessageV2.message
+        } else if (msg.viewOnceMessageV2Extension) {
+            msg = msg.viewOnceMessageV2Extension.message
         } else if (msg.documentWithCaptionMessage) {
             msg = msg.documentWithCaptionMessage.message
         } else {
@@ -33,29 +34,76 @@ function unwrapMessage(message) {
     return msg || {}
 }
 
-function obtenerStickerCitado(m) {
-    const context =
+function buscarSticker(objeto, profundidad = 0, visitados = new Set()) {
+    if (!objeto || typeof objeto !== 'object') return null
+    if (profundidad > 20 || visitados.has(objeto)) return null
+
+    visitados.add(objeto)
+
+    if (objeto.audioStickerMessage?.message) {
+        const resultado = buscarSticker(
+            objeto.audioStickerMessage.message,
+            profundidad + 1,
+            visitados
+        )
+
+        if (resultado) {
+            resultado.esStickerSonido = true
+            return resultado
+        }
+    }
+
+    if (objeto.stickerMessage) {
+        return {
+            sticker: objeto.stickerMessage,
+            audio: objeto.stickerMessage.audioMessage || null,
+            esStickerSonido: Boolean(objeto.stickerMessage.audioMessage)
+        }
+    }
+
+    for (const [clave, valor] of Object.entries(objeto)) {
+        if (
+            clave === 'contextInfo' ||
+            clave === 'messageContextInfo' ||
+            clave === 'quotedMessage'
+        ) continue
+
+        const resultado = buscarSticker(
+            valor,
+            profundidad + 1,
+            visitados
+        )
+
+        if (resultado) return resultado
+    }
+
+    return null
+}
+
+function obtenerContexto(m) {
+    return (
         m.msg?.contextInfo ||
         m.message?.extendedTextMessage?.contextInfo ||
         m.message?.imageMessage?.contextInfo ||
+        m.message?.videoMessage?.contextInfo ||
+        m.message?.stickerMessage?.contextInfo ||
         {}
+    )
+}
 
-    if (!context.quotedMessage) return null
+function obtenerStickerCitado(m) {
+    const context = obtenerContexto(m)
+    const quotedMessage = context.quotedMessage || m.quoted?.message
 
-    const quoted = unwrapMessage(context.quotedMessage)
+    if (!quotedMessage) return null
 
-    const wrapper = quoted.audioStickerMessage?.message
-    const contenido = wrapper?.message || wrapper || quoted
+    const quoted = unwrapMessage(quotedMessage)
+    const encontrado = buscarSticker(quoted)
 
-    const mensajeSticker =
-        contenido.stickerMessage ||
-        quoted.stickerMessage
-
-    if (!mensajeSticker) return null
+    if (!encontrado?.sticker) return null
 
     return {
-        sticker: mensajeSticker,
-        audio: mensajeSticker.audioMessage || null,
+        ...encontrado,
         key: {
             remoteJid: m.chat,
             id: context.stanzaId,
@@ -118,7 +166,7 @@ async function enviarStickerNormal(sock, chat, buffer, quoted) {
     )
 }
 
-async function enviarStickerSonido(sock, chat, buffer, audio, quoted) {
+async function enviarStickerSonido(sock, chat, buffer, audio) {
     const prepared = await prepareWAMessageMedia(
         {
             sticker: buffer,
@@ -135,17 +183,10 @@ async function enviarStickerSonido(sock, chat, buffer, audio, quoted) {
         throw new Error('No se pudo preparar el sticker.')
     }
 
+    // Se conserva el audio original sin convertirlo.
     sticker.isAnimated = true
     sticker.mimetype = 'image/webp'
     sticker.audioMessage = audio
-
-    if (quoted?.key?.id) {
-        sticker.contextInfo = {
-            stanzaId: quoted.key.id,
-            participant: quoted.key.participant,
-            remoteJid: chat
-        }
-    }
 
     const message = {
         __proto__: prepared,
@@ -175,19 +216,15 @@ handler.run = async (sock, m, args = []) => {
 
         if (!citado) {
             return sock.sendMessage(m.chat, {
-                text: '🐸 Responde a un sticker con *.wm Nombre del paquete*.'
+                text: '🐸 Responde a cualquier sticker con *.wm Nombre del paquete*.'
             }, { quoted: m })
         }
 
-        let texto = args.join(' ').trim()
-
-        if (!texto) {
-            texto = m.pushName || 'PEPE BOT'
-        }
+        const texto = args.join(' ').trim() || m.pushName || 'PEPE BOT'
 
         await sock.sendMessage(m.chat, {
             react: {
-                text: citado.audio ? '🔥' : '❤️',
+                text: '🔥',
                 key: m.key
             }
         })
@@ -198,8 +235,8 @@ handler.run = async (sock, m, args = []) => {
             throw new Error('No se pudo descargar el sticker.')
         }
 
+        const id = `${Date.now()}-${crypto.randomBytes(5).toString('hex')}`
         const tmp = os.tmpdir()
-        const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
 
         input = path.join(tmp, `pepe_wm_in_${id}.webp`)
         output = path.join(tmp, `pepe_wm_out_${id}.webp`)
@@ -220,8 +257,7 @@ handler.run = async (sock, m, args = []) => {
                 sock,
                 m.chat,
                 resultado,
-                citado.audio,
-                citado
+                citado.audio
             )
         } else {
             await enviarStickerNormal(
