@@ -252,7 +252,7 @@ handler.all = async (sock, m) => {
 
 handler.command = ['addcmd', 'delcmd']
 handler.help = ['addcmd <comando>', 'delcmd']
-handler.tags = ['grupo']
+handler.tags = ['stickers']
 handler.menu = true
 
 export default handler
