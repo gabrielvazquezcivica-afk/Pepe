@@ -3,108 +3,123 @@ import axios from 'axios'
 
 const FAA_API = 'https://api-faa.my.id/faa/ytplay'
 
+const reaccionar = async (sock, m, emoji) => {
+    try {
+        await sock.sendMessage(m.chat, {
+            react: {
+                text: emoji,
+                key: m.key
+            }
+        })
+    } catch {}
+}
+
+const limpiarNombre = (texto) => {
+    return String(texto || 'PEPE-PLAY')
+        .replace(/[\\/:*?"<>|]/g, '')
+        .slice(0, 80)
+}
+
+const formatoDuracion = (segundos) => {
+    const total = Number(segundos) || 0
+    const minutos = Math.floor(total / 60)
+    const resto = total % 60
+
+    return `${minutos}:${String(resto).padStart(2, '0')}`
+}
+
 const handler = {}
 
 handler.run = async (sock, m, args = []) => {
     const texto = args.join(' ').trim()
 
     if (!texto) {
-        return m.reply('🐸 Escribe el nombre de una canción.\n\nEjemplo: .play Mon Laferte')
+        return m.reply(
+            '🐸 Escribe el nombre de una canción.\n\n' +
+            'Ejemplo: .play Mon Laferte'
+        )
     }
 
-    // Reacción de búsqueda
-    await sock.sendMessage(m.chat, {
-        react: {
-            text: '🔎',
-            key: m.key
-        }
-    })
-
     try {
-        // Buscar canción en Faa
+        await reaccionar(sock, m, '🔎')
+
         const response = await axios.get(FAA_API, {
-            params: { query: texto },
+            params: {
+                query: texto
+            },
             timeout: 30000
         })
 
         const data = response.data?.result
 
         if (!response.data?.status || !data?.mp3) {
-            throw new Error('Faa no devolvió el audio')
+            await reaccionar(sock, m, '❌')
+            return m.reply('❌ No encontré esa canción.')
         }
 
-        // Obtener información de la canción
         const titulo = data.title || 'Desconocido'
         const autor = data.author || 'Desconocido'
-        const duracion = data.duration_timestamp || 'Desconocida'
-        const vistas = (data.views || 0).toLocaleString('es-MX')
+        const duracion = formatoDuracion(data.duration_timestamp)
+        const vistas = data.views || 'Desconocidas'
         const publicada = data.published || 'Desconocida'
-        const enlace = data.url || 'No disponible'
+        const enlace = data.url || ''
+        const miniatura = data.thumbnail
 
-        // Crear descripción
-        const caption = `🐸💚 *PEPE PLAY*
+        const caption = `🐸 𝐏𝐄𝐏𝐄 𝐏𝐋𝐀𝐘 💚
 
-🎵 *Título:* ${titulo}
-👤 *Artista:* ${autor}
-⏱️ *Duración:* ${duracion}
-👁️ *Vistas:* ${vistas}
-📅 *Publicado:* ${publicada}
+🎶 ${titulo}
 
-🔗 *Enlace:* ${enlace}
+👤 Aꭇƚı𝗌ƚ⍺: ${autor}
+⏱️ ᗪuꭇ⍺ᥴıóɴ: ${duracion}
+👁️ ᐯı𝗌ƚ⍺𝗌: ${vistas}
+📆 ᑭuᑲƖıᥴ⍺ᥴıóɴ: ${publicada}
 
-> 🐸 ¡Disfruta tu música con PEPE BOT!`
+🔗 ${enlace}
 
-        // Enviar miniatura e información
-        if (data.thumbnail) {
+🎧 ¡ᗪı𝗌fꭇuƚ⍺ ƚu ᥴ⍺ɴᥴıóɴ!
+
+> 💚 ᗪᥱ𝗌ᥴ⍺ꭇg⍺𝗌 ᥴoɴ ᑭEᑭE ᗷOT.`
+
+        if (miniatura) {
             await sock.sendMessage(m.chat, {
-                image: { url: data.thumbnail },
+                image: { url: miniatura },
                 caption
             }, {
                 quoted: m
             })
         } else {
-            await m.reply(caption)
+            await sock.sendMessage(m.chat, {
+                text: caption
+            }, {
+                quoted: m
+            })
         }
 
-        // Descargar audio
         const audioResponse = await axios.get(data.mp3, {
             responseType: 'arraybuffer',
-            timeout: 120000,
-            maxContentLength: 50 * 1024 * 1024
+            timeout: 120000
         })
 
         const audio = Buffer.from(audioResponse.data)
 
-        // Enviar audio
         await sock.sendMessage(m.chat, {
             audio,
             mimetype: 'audio/mpeg',
-            fileName: `${titulo}.mp3`,
-            ptt: false
+            fileName: `${limpiarNombre(titulo)}.mp3`
         }, {
             quoted: m
         })
 
-        // Reacción de éxito
-        await sock.sendMessage(m.chat, {
-            react: {
-                text: '✅',
-                key: m.key
-            }
-        })
+        await reaccionar(sock, m, '✅')
 
     } catch (error) {
-        console.error('[PLAY] Error Faa:', error.response?.status || error.message)
+        console.error('Error en PEPE PLAY:', error)
 
-        // Reacción de error
-        await sock.sendMessage(m.chat, {
-            react: {
-                text: '❌',
-                key: m.key
-            }
-        })
+        await reaccionar(sock, m, '❌')
 
-        await m.reply('❌ No se pudo descargar la canción. Intenta más tarde.')
+        await m.reply(
+            '❌ Ocurrió un error al buscar o descargar la canción.'
+        )
     }
 }
 
