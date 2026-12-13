@@ -3,9 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import config from '../config.js'
-import {
-    downloadMediaMessage
-} from '@whiskeysockets/baileys'
+import { downloadMediaMessage } from '@whiskeysockets/baileys'
 
 const DB_DIR = './database'
 const DB_FILE = path.join(DB_DIR, 'stickercmd.json')
@@ -17,9 +15,8 @@ if (!fs.existsSync(DB_DIR)) {
 function leerDB() {
     try {
         if (!fs.existsSync(DB_FILE)) return {}
-
-        const contenido = fs.readFileSync(DB_FILE, 'utf8')
-        return contenido.trim() ? JSON.parse(contenido) : {}
+        const data = fs.readFileSync(DB_FILE, 'utf8')
+        return data.trim() ? JSON.parse(data) : {}
     } catch {
         return {}
     }
@@ -32,7 +29,7 @@ function guardarDB(db) {
 function desenvolver(message) {
     let contenido = message
 
-    while (contenido) {
+    for (let i = 0; contenido && i < 10; i++) {
         if (contenido.stickerMessage) {
             return contenido.stickerMessage
         }
@@ -66,13 +63,6 @@ function buscarContextInfo(objeto, profundidad = 0) {
     return null
 }
 
-function obtenerHash(buffer) {
-    return crypto
-        .createHash('sha256')
-        .update(buffer)
-        .digest('hex')
-}
-
 async function descargar(sock, mensaje) {
     const buffer = await downloadMediaMessage(
         mensaje,
@@ -85,6 +75,21 @@ async function descargar(sock, mensaje) {
     )
 
     return Buffer.from(buffer)
+}
+
+async function obtenerHash(sock, mensaje, sticker) {
+    // Identificador del contenido del sticker
+    if (sticker.fileSha256) {
+        return Buffer.from(sticker.fileSha256).toString('base64')
+    }
+
+    // Alternativa si WhatsApp no proporciona fileSha256
+    const buffer = await descargar(sock, mensaje)
+
+    return crypto
+        .createHash('sha256')
+        .update(buffer)
+        .digest('base64')
 }
 
 function limpiarJid(jid) {
@@ -130,16 +135,15 @@ const handler = {}
 handler.run = async (sock, m, args = []) => {
     if (!m.isGroup) return
 
-    // Solo administradores pueden agregar o quitar stickers
+    // Solo administradores pueden configurar o eliminar
     if (!await esAdmin(sock, m)) return
 
-    const comando = m.command
     const contextInfo = buscarContextInfo(m.message)
 
     if (!contextInfo?.quotedMessage) {
         return m.reply(
             '🐸 Responde directamente a un sticker.\n\n' +
-            `Ejemplo: ${config.PREFIX}addcmd ${config.PREFIX}kick`
+            `Ejemplo: ${config.PREFIX}addcmd ${config.PREFIX}n ola`
         )
     }
 
@@ -159,48 +163,47 @@ handler.run = async (sock, m, args = []) => {
         message: quotedMessage
     }
 
-    let buffer
+    let hash
 
     try {
-        buffer = await descargar(sock, mensajeCitado)
+        hash = await obtenerHash(sock, mensajeCitado, sticker)
     } catch {
-        return m.reply('❌ No pude descargar el sticker citado.')
+        return m.reply('❌ No pude identificar el sticker.')
     }
 
-    const hash = obtenerHash(buffer)
     const db = leerDB()
 
     if (!db[m.chat]) db[m.chat] = {}
 
-    if (comando === 'addcmd') {
+    if (m.command === 'addcmd') {
         const texto = args.join(' ').trim()
         const prefix = config.PREFIX
 
         if (!texto.startsWith(prefix)) {
             return m.reply(
-                `❌ Escribe un comando válido.\n\n` +
-                `Ejemplo: ${prefix}addcmd ${prefix}kick`
+                `❌ Escribe el comando completo.\n\n` +
+                `Ejemplo: ${prefix}addcmd ${prefix}n ola`
             )
         }
 
-        const comandoGuardado = texto.slice(prefix.length).trim()
+        const comando = texto.trim()
 
-        if (!comandoGuardado) {
-            return m.reply('❌ Debes escribir el comando que tendrá el sticker.')
+        if (comando.length <= prefix.length) {
+            return m.reply('❌ Debes escribir un comando válido.')
         }
 
-        db[m.chat][hash] = comandoGuardado
+        db[m.chat][hash] = comando
         guardarDB(db)
 
         return m.reply(
             `🐸 *STICKER CONFIGURADO*\n\n` +
-            `> ✅ El sticker ahora ejecutará:\n` +
-            `> ${prefix}${comandoGuardado}\n\n` +
-            `> 💚 Configuración guardada para este grupo.`
+            `> ✅ Comando guardado:\n` +
+            `> ${comando}\n\n` +
+            `> 💚 Cualquier miembro podrá activar este comando enviando el sticker.`
         )
     }
 
-    if (comando === 'delcmd') {
+    if (m.command === 'delcmd') {
         if (!db[m.chat]?.[hash]) {
             return m.reply('❌ Este sticker no tiene ningún comando configurado.')
         }
@@ -217,33 +220,36 @@ handler.run = async (sock, m, args = []) => {
 
         return m.reply(
             `🐸 *COMANDO ELIMINADO*\n\n` +
-            `> ✅ Se eliminó el comando:\n` +
-            `> ${config.PREFIX}${eliminado}`
+            `> ✅ Se eliminó:\n` +
+            `> ${eliminado}`
         )
     }
 }
 
-// Cualquier miembro puede activar un sticker configurado
+// Detectar stickers enviados por cualquier miembro
 handler.all = async (sock, m) => {
-    if (!m.isGroup || !m.message || m.text) return
+    if (!m.isGroup || !m.message) return
 
     const sticker = desenvolver(m.message)
     if (!sticker) return
 
     try {
-        const buffer = await descargar(sock, {
-            key: m.key,
-            message: m.message
-        })
+        const hash = await obtenerHash(
+            sock,
+            {
+                key: m.key,
+                message: m.message
+            },
+            sticker
+        )
 
-        const hash = obtenerHash(buffer)
         const db = leerDB()
         const comando = db[m.chat]?.[hash]
 
         if (!comando) return
 
-        // Convertir el sticker en un comando normal
-        m.text = `${config.PREFIX}${comando}`
+        // Ejecutar el comando completo con sus argumentos
+        m.text = comando
 
     } catch (error) {
         console.error('[STICKER CMD]', error)
